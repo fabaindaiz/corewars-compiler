@@ -5,6 +5,17 @@ other; this file is how one warns the next. Write what went wrong and what was l
 what worked. Each entry's id comes from `python3 .agents/tools/bundle.py id s "<title>"`. The format
 reference is at the end of this file: insert new entries directly below this paragraph.
 
+## 2026-11-25 · s-7d2612-b992a2 — agent-guides 0.0.34 to 0.0.35
+
+**What.** The bundle in `.agents/` moved from 0.0.34 to 0.0.35, spliced from the home with `release.py splice`. What the release changes: the close pushes in a command of its own; a harvest's notes have fixed sections and list frontiers first; privacy no longer fails on characters after a number, technical debt, a working-copy checkout, a release number after release/requires/cuts with no package name before it, a digits-only hash in a code span, a repeat count in braces, or an allowance inside a table cell.
+**Areas.** `.agents/` (generated), this log.
+**Why.** The owner asked for the update in the meta-session; worked on branch `chore/agent-guides-0.0.35`, merged by the owner.
+**Architecture.** ✅ Complies. No source, test or golden changed.
+**What went wrong on the way.** Nothing.
+**What was left undone.** Nothing new; the open items of the previous entry (the `researcher` subagent and the skills not mapped) stand.
+**Not verified.** `make check` ran in the worktree through the main checkout's opam switch (`opam exec --switch=...`), not one of its own, so the OCaml half is unproven in a worktree's own environment; the execute group did not run (Darwin-arm64 cannot run pmars).
+**Measured.** `make check`: exit 0; audit 12 checks, 0 failing; 503 record ids, 0 errors; 224 OCaml tests run.
+
 ## 2026-11-25 · s-7d2612-a44a51 — agent-guides 0.0.25 to 0.0.34, seven proposals pruned
 
 **What.** The bundle in `.agents/` moved from 0.0.25 to 0.0.34, spliced from the home with
