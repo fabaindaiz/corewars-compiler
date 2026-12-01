@@ -5,6 +5,17 @@ other; this file is how one warns the next. Write what went wrong and what was l
 what worked. Each entry's id comes from `python3 .agents/tools/bundle.py id s "<title>"`. The format
 reference is at the end of this file: insert new entries directly below this paragraph.
 
+## 2026-12-01 · s-7d2612-38f3d8 — agent-guides 0.0.35 to 0.0.40
+
+**What.** The bundle in `.agents/` moved from 0.0.35 to 0.0.40, spliced from the home with `release.py splice`. What a session here does differently: `install-skills` copied the bundle's skills (`brief`, `close`, `decision-review`, `edit-docs`, `lanes`, `next`, `plan`, `user-walk`) into `.claude/skills/` beside this repository's own; the `knowledge-reviewer` copy in `.claude/agents/` was refreshed (it finds cards with `bundle.py lookup` instead of reading the index); `plan` takes a turn that asks for a plan and runs the `decision-review` round first; the harvest commits only what it wrote; `bundle.py close` counts delegates against `[delegates] at_once` (not declared here, so no ceiling is checked); a decision taken because it was reversible ends its Why with `reverse: ...`. `proposals --prune` removed 0 proposals.
+**Areas.** `.agents/` (generated), `.claude/skills/` (eight installed), `.claude/agents/knowledge-reviewer.md`, this log.
+**Why.** The owner asked for the update in a meta-session; worked on branch `chore/agent-guides-0.0.40`, based on the unmerged `chore/agent-guides-0.0.35` (which holds the previous release's commit), pushed, not merged.
+**Architecture.** ✅ Complies. No source, test or golden changed.
+**What went wrong on the way.** `make check` stopped at `dune: No such file or directory` because the worktree has no opam switch of its own; the OCaml half was re-run through the main checkout's switch.
+**What was left undone.** The `researcher` subagent and the `cut` skill are not installed here (the first was never adopted, the second is home-only); the root file's reviewer row still describes reading the index, and the reviewer itself now says when to read it.
+**Not verified.** The OCaml half ran through the main checkout's opam switch, not one of the worktree's own, so it is unproven in a worktree environment; the execute group did not run (Darwin-arm64 cannot run pmars).
+**Measured.** `make check-tools`: exit 0 (54 behaviour specs, 0 unexpected; 504 record ids, 0 errors; bundle 0.0.40 verified). `make check-ocaml` via the main checkout's switch: exit 0, 224 OCaml tests run.
+
 ## 2026-11-25 · s-7d2612-b992a2 — agent-guides 0.0.34 to 0.0.35
 
 **What.** The bundle in `.agents/` moved from 0.0.34 to 0.0.35, spliced from the home with `release.py splice`. What the release changes: the close pushes in a command of its own; a harvest's notes have fixed sections and list frontiers first; privacy no longer fails on characters after a number, technical debt, a working-copy checkout, a release number after release/requires/cuts with no package name before it, a digits-only hash in a code span, a repeat count in braces, or an allowance inside a table cell.

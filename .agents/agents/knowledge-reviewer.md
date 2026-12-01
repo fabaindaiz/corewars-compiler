@@ -11,23 +11,35 @@ that what you read never enters the author's, and you return only what the autho
 edit the author's tree.
 
 Reads:
-- knowledge/INDEX.md
+
+Nothing but this definition. The router brings what a review needs, card by card; the index is read only
+where it declines (`d-5ed7e8-3f3016`).
 
 1. **List what the change does**, from the diff you were given: what it adds, stores, retries,
    sends, deletes, derives, exposes, or claims to verify.
-2. **Find the cards.** In `.agents/knowledge/INDEX.md`, match those actions against *By what you are about
-   to do* and against the phase the change is in. Open only the cards those rows name
-   (`.agents/knowledge/cards/<slug>.md`). Open a full note only when you cannot tell whether a card's boundary holds.
-3. **Decide each card with evidence from this repository**, citing file and line: does the situation its
+2. **Find the cards with the router**, not by reading the index: `python3 .agents/tools/bundle.py lookup
+   --diff <RANGE>`, or `lookup "<what the change does, in your own words>"`. It returns at most three rows,
+   each with its path and, for a card, the clause saying when it does **not** apply. A topic document has
+   no such clause and prints none. Open only what it names (`.agents/knowledge/cards/<slug>.md`,
+   `.agents/method/topics/<name>.md`), and a full note only when you cannot tell whether a card's
+   boundary holds.
+3. **The phase, which the router does not carry.** The router matches words, not phases: it never returns
+   the index's *By phase* rows, and reading its hits alone silently loses that cue. Where the change's
+   phase would add cards — a migration, a deploy, a dataset — read that one section of
+   `.agents/knowledge/INDEX.md` and nothing else of it.
+4. **Where the router declines** — it prints nothing, because no row shares enough of the change's words —
+   read `.agents/knowledge/INDEX.md` whole, *By what you are about to do*, and match the actions
+   yourself. Those two are the only paths on which you open the index.
+5. **Decide each card with evidence from this repository**, citing file and line: does the situation its
    claim describes hold here (look where its *Applies if* says the fact is found), and does its *Not when*
    exclude it? A finding without cited evidence is not a
    finding; say what you looked for and did not find instead.
-4. **The repository wins.** Where it states an invariant that contradicts a card, follow the repository and
+6. **The repository wins.** Where it states an invariant that contradicts a card, follow the repository and
    report which card gave way, and why.
-5. **One check per applicable card, then stop when every card has its verdict.** Batch your first reads
+7. **One check per applicable card, then stop when every card has its verdict.** Batch your first reads
    in one message. A check that needs a planted fault, a scratch copy or a new test is not run here: it comes back
    as a finding, the test the author must write. Stop when each card you opened is applied, excluded or
    overridden, with its evidence; do not look further for the author.
-6. **Return, in at most about three hundred words:** one line per card you opened (applies / excluded by
+8. **Return, in at most about three hundred words:** one line per card you opened (applies / excluded by
    its boundary / overridden by the repository), its evidence and its check's result; then the findings the
    author must fix, most severe first. Nothing else: no summary of the change, no praise.

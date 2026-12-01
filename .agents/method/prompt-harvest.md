@@ -22,7 +22,6 @@ read only this:
 
 Reads:
 - method/prompt-harvest.md
-- method/prompt-bootstrap.md §8. The closing review — return what the session learned
 - method/prompt-context.md §20. Nothing private travels, directly or by reconstruction
 - knowledge/README.md
 - knowledge/INDEX.md
@@ -43,7 +42,7 @@ check `.agents/knowledge/OPEN.md` for what the home is
 already waiting for, and write what it learned that the bundle does not know —
 **as proposals, one per learning, written with `bundle.py propose` into
 `.agents/proposals/`, and nowhere else in `.agents/`** except `harvested_through`,
-which moves to the last date read, and `harvested_gaps`, which lists any earlier span left unread. `bundle.py proposals` lists the ones already
+which moves to the last date whose records were read, and `harvested_gaps`, which lists any earlier span left unread. `bundle.py proposals` lists the ones already
 written. Every other file there belongs to the release; a note edited here is a
 fork of it.
 
@@ -73,7 +72,15 @@ waits for the next release.
 
 ## Before you start — ask these
 
-**Ask all of them in one message, then stop.**
+**Ask all of them in one message, then stop**, unless the run is unattended (below).
+
+**Unattended run (no one to answer).** Say so first, take every proposed default, and write each one taken
+as `unattended: <question> -> <default>` at the head of the report and in the log entry. Never take a choice
+that needs the human's yes: a privacy warning or allowance, step 3's candidate list, a delete outside an
+approved table, a merge or push. Record it as pending and leave it unwritten. Stop rules still stop.
+**It does commit**, under this repository's own rules, what the run itself wrote — the log entry, the frontier,
+the proposals it was allowed to write — and nothing else; a merge and a push still wait. A run that leaves its
+own writing uncommitted leaves the next session to guess whether it finished.
 
 ~~~text
 Before I harvest this repository, four things — reply `defaults` to take them
@@ -129,9 +136,10 @@ the second occurrence admission asks for; a carrier that is not open is named in
 harvested, never reached into.
 
 **Before the first carrier is read, list every carrier's frontier** — `harvested_through`, its
-`harvested_gaps`, and any branch holding a later harvest (`release.py gather` names one) — and call the harvest
+`harvested_gaps`, and any branch holding a later harvest (from the home, `release.py gather` names one; in a carrier,
+`git show BRANCH:.agents/carrier.toml` for each branch ahead of the current one) — and call the harvest
 complete only when each has been read to today or named as not reachable. A carrier missed in the first pass is
-found by that list, not by memory (0.0.34: one was found only this way).
+found by that list, not by memory.
 
 ## The working notes: fixed sections, set before reading
 
@@ -164,7 +172,8 @@ The table step 3 shows is these piles, numbered, so the human can answer by row 
 
 **A harvest reads what was written down, so it is worth nothing until what happened is written
 down.** For each repository, run the closing review of the session loop (`prompt-bootstrap.md`
-§*The session loop*, step 8) over whatever it has in flight:
+§*The session loop*, step 8, whose two routing tables are in the `close` skill, §*2. The documents,
+true again* and §*4. Count, never remember*) over whatever it has in flight:
 
 1. **Re-run what the work invalidated** — a measurement recorded elsewhere that is now wrong, a
    roadmap entry a change unblocked, a rule that became checkable.
@@ -189,7 +198,8 @@ session without being told: the uncommitted diff is their work.
 
 1. **Read what this repository recorded since `harvested_through`**, that day included, **and every
    span listed in `harvested_gaps`, which the frontier passed over**: a gap read is removed from the
-   field, and a gap left unread stays in it. Not what the records summarise, but them: the root
+   field, and a gap left unread stays in it. A period holding only the bundle's own updates (an update's log
+   entry and its commits) is nothing to harvest: say so, move the frontier, and write no proposal. Not what the records summarise, but them: the root
    instruction file, the area rules, the decisions log and its evidence (never the private folder), the changelog in full (it
    holds the discarded alternatives and the numbers), the roadmap, the audit script's comments, and
    the commit messages of the period. With several repositories open, one read-only agent per
@@ -204,7 +214,9 @@ session without being told: the uncommitted diff is their work.
    extract at least: what the human asked to research, what they corrected, what they stressed,
    the requests that recur, and the errors that recur. A fact found only there is first routed to
    the repository document that owns it (`prompt-bootstrap.md` step 8); only its general part is a
-   proposal. Name in the report which of these sources this machine had.
+   proposal. Name in the report which of these sources this machine had. **A source this machine does not hold
+   is written into `harvested_gaps` only where its span was read from the others** (step 8's `: transcripts`
+   form); a period with nothing to harvest needs no gap, since there is nothing another machine owes.
 2. **Write each candidate in the form admission needs** (`knowledge/README.md`, *What a candidate
    carries*), with `bundle.py propose` (`proposals/README.md` names its fields): write the claim and the
    evidence into a scratch file first, the claim then `## Evidence`, and pass it with `--from FILE`, so no
@@ -214,7 +226,8 @@ session without being told: the uncommitted diff is their work.
    nothing found is written as "none known".
 3. **Show the candidate list before writing it, in one message**, and let the human pick. Where this
    repository's pass is a delegated agent with no human on the other end, the list goes back in its
-   report and the proposals wait for the session that can show it. Only they can
+   report and the proposals wait for the session that can show it; its refusals wait too, named in the
+   report. Only they can
    tell their own one-off instruction from their own rule: an agent reading a record sees both as
    sentences the human said. Each line is the slug, the claim in one sentence, and what it lacks; the
    human's own reason, given while picking, is better evidence than a reconstruction of it, and goes into
@@ -236,8 +249,7 @@ session without being told: the uncommitted diff is their work.
    names what it extends (`--action extends --target <slug>`) and carries the evidence. A learning that
    is near a listed candidate without being the same one is offered with `--action overlaps --target <its
    slug>`, saying in the claim where the two part; every candidate carries a slug, so the slug joins them
-   and no quote of the candidate's words is needed (0.0.34: the quotes were the privacy check's most common
-   warning on a proposal, and joined nothing the slug did not). A claim a
+   and no quote of the candidate's words is needed. A claim a
    measurement here contradicts is a proposal of kind `experiment` with the verdict — *confirms*,
    *moves the boundary* or *falsifies*.
 6. **Run the cheap queued experiments** from `knowledge/OPEN.md` that this repository can answer, and
@@ -245,27 +257,37 @@ session without being told: the uncommitted diff is their work.
    than by name (`--where`), what was run, the result, and the verdict. Only this repository's runs
    since the last release are proposed.
    Optionally, run `bundle.py usage summary`, show it, and ask whether any generalised figure enters a
-   proposal as Evidence; a preference never does.
+   proposal as Evidence; a preference never does, and an unattended run takes no figure.
 7. **Friction that belongs to this repository** — a command that is awkward here, a check this host
    needs — goes in **this repository's** roadmap. Only the part that is true of any repository is a
    method candidate.
-8. **Check and commit**: set `harvested_through` in `carrier.toml` to the last date read, **and when the
+8. **Check and commit**: set `harvested_through` in `carrier.toml` to the last date whose records were read —
+   **unless the learnings of that period were read and written nowhere**, as in a delegated or unattended run
+   whose candidate list waits for a human. Then the frontier does not move: a frontier says the period has been
+   harvested, and moving it over candidates that were only reported strands them, since the next harvest will
+   not read that period again. Say in the report that the frontier stayed and why. **And when the
    human narrowed the period, write the span you did not read in `harvested_gaps`** (`YYYY-MM-DD..YYYY-MM-DD`,
    earliest first). **Where a span was read from some sources and not others** — the records read, the
    session transcripts not on this machine — write it with the sources missing after a colon
-   (`2026-10-15..2026-11-24: transcripts`), so the next machine that holds them knows what it owes and a reader
+   (`2026-10-15..2026-11-24: transcripts`; a span whose transcripts were not read is always written so), so the next machine that holds them knows what it owes and a reader
    does not take the whole span for unread. A span with no such name was not read at all, and `verify` refuses
    one that reaches `harvested_through`: move the frontier back to the last day read instead. A single frontier
    cannot say "read to here, except that" — moving it discards the gap in
    silence, leaving it reads the recent work again — and a note in the repository's own roadmap is the one
    place the next harvest is not sent. The next harvest reads the gaps before fixing its period, and the
    home's `gather` reports them. Then
-   `bundle.py privacy`, `bundle.py verify` and `bundle.py check-local .` pass; then one commit in this
+   `bundle.py new entry "harvest through <harvested_through>" --write` writes the harvest's own log entry (the
+   date in the title keeps each harvest's id its own), and you fill the skeleton it prints — in this
+   repository's own log format where it has one, which wins over the skeleton — unless its
+   rules say a harvest writes none; then `bundle.py privacy`, `bundle.py verify` and `bundle.py check-local .` pass; then one commit in this
    repository's own style, under its own commit rules and bar: offered and left to the user where those
    rules say so. An allowance the privacy check lists exists only because the user asked for
    it. A proposal is never edited: if one is wrong, delete it before it is committed, or write a second
-   one that says what the first got wrong. An outbox from 0.0.22 or 0.0.23 still in `tracking/` is
-   converted first, with `bundle.py proposals --from-outbox`.
+   one that says what the first got wrong. An outbox from 0.0.22 or 0.0.23 still in `tracking/` is named by
+   `bundle.py verify`: run it before Phase 1, and convert what it names first, with `bundle.py proposals --from-outbox`.
+   **`verify` red on arrival for any other reason is recorded and not repaired**: repairing the release is the
+   update's work, not the harvest's, and the harvest writes nothing else in `.agents/`. Name each problem in the
+   report, carry on with the steps that do not depend on it, and say in the report that the run began red.
 8. **Report**, per repository: what was found, what was refused and the reason for each, what
    experiments ran and what they showed, and what now waits for the next release — plus, once, the
    carriers that were not open here and so were not harvested.
@@ -293,5 +315,6 @@ session without being told: the uncommitted diff is their work.
 - **Never harvest over an unclosed session in silence.** Either it is closed first, or what was left
   out is named in the report. A harvest that quietly misses the last week's work will be trusted.
 - **Never leave a refusal unwritten.** A learning that did not pass the generality test is a proposal
-  with `--lacks "refused: <reason>"`, and is named in the report: the home records it in its
+  with `--lacks "refused: <reason>"`, written once step 3's list is shown (a delegated agent reports it instead),
+  and is named in the report: the home records it in its
   history, and `knowledge/OPEN.md` lists it among the answered, so no later harvest offers it again.

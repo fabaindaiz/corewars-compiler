@@ -9,6 +9,280 @@ version it holds with `bundle.py changelog --since <its version>`.
 
 ## [Unreleased]
 
+## [0.0.40] - 2026-12-01
+
+**Run `install-skills`, then `proposals --prune`.** `decision-review`'s description and `plan`'s body changed.
+
+**A carrier too far behind stops.** The release's `README.md` declares `min_procedure` (0.0.32), the oldest
+version whose update procedure can read it; `bundle.py changelog --since` refuses below it, and the carrier
+waits to be reached from the home. `incoming/` stays data.
+
+**Two skills failed the trigger eval and ship anyway, by the owner's decision.** On the owner's turns
+`lanes` fired on none of sixteen and `plan` on three, against 0.8; `brief` and `edit-docs` are unmeasured
+(invalid runs). Misfire was 0.0: sessions act without invoking. The cause is open, and no description is
+reworded until it is named. The cost pilot did not run. **Name a process to get it.**
+
+**The reviewer no longer reads the index.** It reaches its cards with `bundle.py lookup`: at most three rows,
+each with its path and when it does **not** apply, plus topic documents. **The router declines** when the
+best row shares too few distinct terms with the request; then the index is read whole.
+
+### Added
+
+- `method/topics/implementation.md`, the first step-organising topic document.
+
+### Changed
+
+- `lookup` prints paths relative to `.agents/`; `verify` checks the reviewer names the router, says what to
+  do when it declines, and reads no index.
+- `plan` takes a turn that asks for a plan, running the `decision-review` round as its step 0.
+- The harvest commits only what it wrote; its frontier does not move over learnings only reported; a release
+  red on arrival is recorded, not repaired.
+- `bundle.py close` counts delegates against `[delegates] at_once` in `carrier.toml`.
+- A decision taken because it was reversible ends its Why with `reverse: <what undoing it takes>`.
+- Two checks a mention satisfied now look for the thing; `gather` counts proposals already received.
+
+### Fixed
+
+- `verify --release` ignores the `__pycache__` beside the shipped tool.
+
+## [0.0.39] - 2026-11-30
+
+**What a carrier runs at this update: `install-skills`, then `proposals --prune`.** Three skills are new,
+one is gone, and two changed, so the install matters more than usual.
+
+**A coding session reads about a third less before its task.** The session loop and the working
+invocation were cut from about 10.1k to about 6.9k estimated tokens, and **nothing was deleted to get
+there**: a shortened block keeps its full text in the originals beside the short form the release ships,
+and every normative word, number, code span, link or record id the short form drops is accounted for in a
+ledger, or the build fails. What left the read did not vanish — it moved to the principle that owns it,
+or to a **topic document**.
+
+**Topic documents are the new place for knowledge a session needs only sometimes.** `method/topics/`
+holds a mechanism, its recipes and the cards that carry it, read at the moment of use and loaded by
+nothing by default. Two ship: one on verdicts that depend on where they were produced, one on
+documentation that stays true after the code moves. A skill names the ones it loads in its frontmatter,
+and `verify` now holds all four rules — the document exists, its cards exist, nothing is unreachable, and
+**no topic document may appear in any session's `Reads:` list**, which is how the promise would quietly
+break.
+
+**Three new skills.** `plan` prices each task, measures the plan against what earlier plans actually took,
+declares the gates that stop an unattended run, and proposes the split. `lanes` proposes that split by
+disjoint file sets and writes the declaration the close checks. `brief` is the gate where work leaves the
+session, with one question in front of three exits — to another agent, to another session or machine, or
+out — composing all three from the session's own live state instead of from memory. **`ship` is removed**:
+it was `brief`'s third exit under another name, and two skills competed for one gate.
+
+**`edit-docs` covers documentation in any direction** — writing a system's own, refreshing one the code
+has outrun, and the editing levels — instead of excluding new documentation by name.
+
+**The tools a carrier gains.** `bundle.py now` keeps a session's live state in a file a compaction cannot
+lose; `lanes check` compares what each part of a plan wrote against what it declared; `plan calibrate`
+reports the ratio of actual to estimate over a plan's finished rows and never writes an estimate back;
+`plan page` renders a plan's state; `brief` composes a hand-over; `compaction` counts how much of a
+compacted window a summary kept; `usage measure` reports the bundle's share of a real session and how
+often the knowledge is consulted, from local transcripts, printing nothing it read.
+
+**Every note now records the domains its occurrences came from** (`seen_in`), and the build fails on a
+note that records occurrences without it. The field does not ship, so the export is unchanged by it.
+
+### Changed
+
+- A plan written to `method/templates/plan.md` must declare its gates **before** the work starts; a gate
+  discovered by walking into it was not declared.
+- `decision-review` writes each answer as it arrives rather than at the end.
+- `close` runs `lanes check` among its deterministic checks.
+
+
+## [0.0.38] - 2026-11-26
+
+**What a carrier runs at this update: `bundle.py proposals --prune`, nothing else.** Nothing a session follows
+changed: no method text, no tool, no layout. This release receives thirty-seven proposals (one carrier's harvest of
+twenty-five and the home's own twelve) so that each carrier can prune what it offered, and records where each went in
+`meta/tracking/received.md`. Three new candidates are queued (a newest-first record log that conflicts on every
+parallel merge; a decision page kept with its decision; an agent crediting its own call to the person), fourteen
+proposals are merged into queued candidates, one extends a note, two experiment runs confirm their notes, five are
+refused as already in the method, and eleven optimisation candidates join the queue lacking an occurrence. Related
+candidates that give complementary information are merged rather than kept apart. The per-release cost pilot was not
+run: no text an agent reads changed, so there was nothing for it to measure.
+
+## [0.0.37] - 2026-11-26
+
+**What a carrier runs at this update: `install-skills`, whose banner now carries a hash so a hand edit is refused
+rather than overwritten.** The harvest and the update become followable with no one to answer, and the update's
+harvest runs in a session of its own; a proposal may name a `topic:`; the tools gain `red-check` (a fix's tests must
+fail on its parent), `shell-check` (zsh) and a privacy ratchet over tracked files; four queued extensions enter their
+notes. A carrier may add a `[red_check]` table to its `carrier.toml` to have its fix commits judged; without one,
+`red-check` reports itself not configured. Still a patch: criterion 2 of the first minor was re-run on fresh copies
+and its four remaining doubts fixed, not re-run after them; criterion 3 is unmet and 1 unproven.
+
+### Added
+
+- **A proposal's optional `topic:`** (`d-5ed7e8-9f14d5`): `propose --topic SLUG` names which part of the target a
+  proposal concerns, and the home's intake groups by target and topic, so proposals extending one method file become
+  one candidate per topic rather than one per file. A proposal without it reads, renders and keeps its id as before. A topic on a note or a candidate already known is another occurrence of it (d-5ed7e8-2505a2).
+- **A privacy ratchet** (`d-5ed7e8-af36e9`): `bundle.py privacy --tracked --baseline FILE` reads a baseline of
+  fingerprints, one per known warning (the file, the rule and a short hash of the warned line, never its text or the
+  value matched, and no line number, so a moved line keeps its fingerprint). A new warning is printed in full and
+  fails; the known ones are counted; a fingerprint no longer found is reported stale. `--write-baseline` creates
+  the file when absent and afterwards only removes stale fingerprints, never adds one: a new warning is reworded,
+  or allowed on its line by the owner. A FAIL is never fingerprinted.
+
+- **`bundle.py red-check RANGE`** (`d-5ed7e8-8c417c`): each `fix` commit in the range that touches code has its new or
+  changed test methods (found by syntax tree) run on its parent's tree with the commit's test folder laid over it,
+  where they must fail, and on the commit's own tree, where they must pass; a `Red: none, <reason>` line in the
+  message is accepted without the parent run and reported. A commit whose parent does not yet hold the check is
+  skipped, and a carrier without a `[red_check]` table in `carrier.toml` (`code`, `tests`, optional `runner`) gets
+  "not configured: skipped". `bundle.py close --base B` runs it over `B..HEAD`; a carrier file's table may now hold
+  lists of strings.
+- **`bundle.py shell-check`** (`d-5ed7e8-1d383e`): under zsh, a variable assigned a literal holding spaces and expanded
+  unquoted later in the same command (`$NAME`, `${NAME}`, `for x in $NAME`) is reported with its fix, `${=NAME}` or
+  an array and `"${NAME[@]}"`; `--hook` reads a command hook's payload and refuses with exit 2. Any other shell passes.
+
+### Changed
+
+- **The harvest and the update, followable unattended** (criterion 2 of the first minor, `i-5ed7e8-b9628b`): both
+  open with a rule for a run with no one to answer (each default taken written as `unattended: …`, never a choice
+  that needs the owner's yes), and the eleven gaps two copy runs found are closed: a delegated harvest's refusals,
+  how to see an old outbox and a later harvest on a branch, the frontier when only records were read, the harvest's
+  own log entry; the update's export from any tree that holds the release, the live procedure followed, the
+  decisions migration's two steps, the wiring lines read only when needed, the entry's id, a host without an agent
+  folder.
+- **The update's harvest runs in a session of its own** (`d-5ed7e8-87d7b9`), and a carrier's own audit no longer
+  re-checks the release's index and cards, which `verify` covers (`d-5ed7e8-1d9ff1`); the update and harvest read
+  less (`i-5ed7e8-0ae753`).
+- **The re-run on fresh copies closed the last gaps**: the opening questions' stop yields to an unattended run; a period of
+  the bundle's own updates alone is nothing to harvest; each harvest's log entry has its own title, so its own id;
+  an unattended update never takes step 5's approval; a release exported elsewhere runs its own `export`.
+- **Four notes extended with the oldest queued extensions** (`d-5ed7e8-0b7fb2`): `nested-partial-update-replaces`
+  (an embedded store's semantics, measured), `absent-constraint-widens` (an optional predicate that widens what
+  executes, and the guard of an irreversible physical effect), `best-effort-side-channels` (the pattern's own cost:
+  a wrapped call cannot be told from outside between working and never having worked) and
+  `ratchet-in-a-pinned-environment` (the count recorded when the rule is introduced, on a clean export).
+
+### Fixed
+
+- `bundle.py install-skills` no longer overwrites a `SKILL.md` edited by hand under its banner: the banner now ends
+  with a hash of what was written, and an install refuses a file that no longer matches it, naming the file and the
+  fix (move the edit into `LOCAL.md`, or `--force`). An unedited install is still refreshed. A banner written before
+  this release has no hash and is refreshed as before.
+- `bundle.py new entry --write` into a log that does not exist refuses in one line, naming the log and the carrier
+  file's `log` field, instead of a traceback; a written entry's report names the id it minted.
+- `bundle.py memory-diff` run from a linked git worktree reads the main repository's memory folder, not the
+  worktree's own empty one.
+- **An id beside a description across lines** (`i-5ed7e8-408166`): the privacy check's `id-beside-domain` read one
+  line at a time, so a carrier or record id on one line and a description of it on the next passed. Two adjacent
+  lines of one paragraph are now read together, as a warning (`id-beside-domain-nearby`), never a failure. It is listed by gather and intake and holds no proposal back (d-5ed7e8-feeec8). A carrier's own `privacy` reports it as a warning, never as a failure its hook would block.
+- **`red-check` and `shell-check` read what they judge more exactly.** `red-check`: a `Red: none,` line takes its
+  reason from its own line only, never the next; only the files matching the `tests` globs are laid over the parent,
+  so a test kept beside its code no longer brings the fix along; a test only moved or renamed (the same body under a
+  new name or file) is not new; a run that times out reports the commit as not judged, a failure, never a crash; and
+  the failure for a fix with no test says a fix that only deletes code needs a `Red: none` line too. `shell-check`:
+  a here-document's body is skipped, not read as commands; what a subshell assigns stays inside it; `[[ ]]` is never
+  a finding; a prefix assignment (`X=v cmd`) sets nothing; and `${X:-d}`, `${X#p}` and the like expand X.
+  Then: a here-string (`<<<`) and a shift inside `$(( ))` or `(( ))` no longer open a here-document that swallowed
+  the rest of the command. `red-check` lays over the parent every changed file under the test globs' folders that
+  matches no `code` glob, so a new helper, fixture or data file comes along; a parent run that cannot import a module
+  the commit adds outside the code and the test folders is not judged, a failure, never a red; and a fix touching code
+  whose tests only moved fails unless it carries a `Red: none, <reason>` line.
+- `bundle.py red-check` runs a judged commit's tests without the git context a hook exports (`GIT_DIR` and its
+  kin), which bound their throwaway repositories to the real one, so a sound fix read once as failing on itself.
+- `bundle.py red-check` remembers a pass by commit and configuration, in the repository's git folder, and does not
+  judge that commit again: a historical commit's own flaky test had made the gate flaky. A fail is never kept.
+
+## [0.0.36] - 2026-11-25
+
+**What a carrier runs at this update: `install-skills`, for the new `edit-docs` skill.** The method gains the
+development flow as one map, review by severity, estimates in measured units and templates for a spec, a plan and
+its page; the tools gain `spec`, `docs`, `plan page`, `machine` and `usage measure`; the carrying tools are fixed so a
+splice, an intake or an export never loses or doubles a carrier's record. A carrier that copied the old plan or close
+skill text by hand reads *Changed*. Still a patch: criteria 2 and 3 of the first minor are not met (2 was run on
+copies and its gaps recorded) and 1 is unproven; 5's adversarial review ran, and every finding that lost or doubled a
+record is fixed below.
+
+### Added
+
+- **The development flow, as one map** (`d-5ed7e8-cbb288`): `guide.md` lists idea, spec, decisions, user flow, plan,
+  the plan's fresh read, execution, review and close, each with what it takes, what it hands on and the check that
+  closes it. Each step's improvements stay inside its own skill; there is no orchestrating skill.
+- **What a plan carries, and its fresh read** (`d-5ed7e8-21f670`, from one carrier's practice): the needs on unmerged
+  work with a stop rule, the three to five risks a review must probe each with its test, a priced spike first where
+  an unknown would move tasks, and a fresh-context read of every plan against the code before its first task
+  (`prompt-context.md` §21.1).
+- **Which red each test showed** (§18): a failing assertion, a compile failure only (weak), none possible here
+  (owed), passed on arrival (a guard), or a mutation; a task with only weak reds is marked so.
+- **A merge held by a hook** (§21.3): the carrier adds a `pre-merge-commit` stub that runs its pre-commit hook (the bundle ships none), since the sentence
+  alone recurred; what it does not hold (a merge finished by hand, a fast-forward, `--no-verify`) is named.
+- **Delegates** (*Long runs and delegates*): a red run reported, never retried away, a flaky test a finding; the
+  roles of the session that merges and of its lanes, and heavy gates serialised rather than split across lanes.
+- **The machine register** (`d-5ed7e8-5751b6`): `bundle.py machine --mint` gives a machine a random id kept outside
+  every repository; `machine --write --waits "…"` writes its row (its carriers by id and version, what waits there,
+  the date) in `meta/tracking/machines.md`, never a name or a path; `machine --check` fails on a name, a path, a bad
+  id or a carrier id beside a description, and `bundle.py close` runs it and says when this machine's row is behind. A
+  pipe in its text is escaped, a row that would fail is never written, and a relative `XDG_CONFIG_HOME` is ignored.
+- **A spec format, optional** (`d-5ed7e8-cb0531`): `method/templates/spec.md` holds a summary, a section for a
+  newcomer, goal, scope, requirements with frozen `REQ-n` ids in EARS form each naming the decision that set it and
+  a WHEN/THEN scenario, interfaces, quality attributes with numbers, constraints, open questions and the definition
+  of done; the decisions log keeps the why. `bundle.py spec FILE [--plan PLAN]` fails on a missing section, an id
+  given twice, a requirement with no *shall*, decision or scenario, a decision in no row, a broken link, an open
+  `[NEEDS CLARIFICATION: …]` (which blocks the plan), and with `--plan` a requirement no task cites; a vague quality
+  with no number is a warning.
+- **The `edit-docs` skill, and `bundle.py docs`** (`d-5ed7e8-3a85e8`): documentation is improved level by level
+  (inventory, a read-only audit, structure, style, copy, mechanics, verification, report), each level its own
+  commit; it never changes meaning, drops a constraint, adds a fact or edits a frozen text. `docs lint FILE...`
+  checks headings, links and anchors, alt text, link text and whitespace; `docs fingerprint OLD NEW` (or `--rev REV
+  FILE`) compares normative words, negations and quantifiers, numbers, code, links, headings and record ids before
+  and after, and warns on a large shrink. Standard library only; building or showing documentation may need more.
+  Install it with `bundle.py install-skills`.
+- **The plan page** (`d-5ed7e8-09facc`): `method/templates/plan.md` fixes a plan's sections (the question now, where
+  we are, device runs, milestones, running now, the owner's, the task tables with estimate and actual, the
+  calibration); `bundle.py plan page PLAN --out FILE` renders them on `method/templates/plan-page.html`, a layout
+  anonymised from one a carrier's agent wrote by hand, computes the totals done and left and their ratio, escapes
+  the text, and writes nothing while a section is missing or a placeholder left. The close and a pause republish it.
+- **A usage figure enters a record only through `usage measure`** (`d-5ed7e8-7b6df4`): it answers a named question
+  (`agent-cost-ratio`, `frictions-per-session`, `ablation-effect`) from this machine's records alone, already
+  generalised to one significant figure with counts as orders of magnitude, shows you the raw figure marked never to
+  be pasted, and waits on `usage measure ID into RECORD` (the line to enter, for that one record) or `ID withhold
+  RECORD` (a trace with no figure). A second record needs a new measurement; fewer than ten records measure
+  nothing, and the measurements follow the retention and `usage forget`.
+- **The close** (`skills/close`): execution rulings become decision rows or are reversed; copy an agent wrote that a
+  person sees stays proposed until the owner has seen it; merged worktrees and done workspaces offered for removal.
+
+### Changed
+
+- **A test's red is seen before its fix** (§18, `d-5ed7e8-a5356b`): the test runs in one command and its fix in the
+  next.
+
+- **A review's rounds end by severity, not by count** (`d-5ed7e8-6db1f7`): another round runs while the last found
+  anything of medium severity or worse, stops when only low findings remain (listed), and stops at five to ask you;
+  a fix of medium severity or worse gets its own pass. It replaces *at most two re-reviews*, which one carrier's
+  measured rounds showed would have shipped medium defects in three lanes of four (`prompt-bootstrap.md`,
+  `prompt-context.md` §21.4).
+- **A plan is estimated in what is later measured** (`d-5ed7e8-9dc00d`): per task, agent wall minutes, tokens and
+  review rounds, the actual written beside each as it lands, and the ratio the earlier plans measured shown with the
+  estimate; human work hours only when you ask, with their conversion. A background agent's price is corrected by
+  the last recorded pairs, and heavy gates run at once on one machine are priced for the contention or run in turn
+  (`prompt-context.md` §21.1 and the delegation paragraph, `prompt-bootstrap.md`, the close's *Measured*).
+
+### Fixed
+
+- **The carrying tools, from an adversarial review** (criterion 5 of the first minor, `d-5ed7e8-c11cbb`):
+  - `release.py splice --backup` refuses a backup folder that is the carrier or inside it (one at the carriers'
+    parent folder used to delete the carrier's `.agents/`), and never replaces an earlier backup: a second one goes
+    beside it, `NAME.2/`, named in the splice's report.
+  - A carrier on the layout before 0.0.22 keeps the `carrier.toml` it already has (its `log`, frontier and gaps
+    were overwritten), and the file is written before the shipped ones, so an interruption leaves no own field only
+    in the backup.
+  - `release.py intake` holds a marker while it writes: a run over the records an interrupted one half wrote, or
+    two at once, is refused, so no proposal is taken in twice; one refused before it writes leaves no marker.
+  - `bundle.py export --replace` removes old names before copying, so a file renamed only in case survives on a
+    filesystem blind to case.
+  - A carrier file's frontier reads as TOML, whatever its quotes.
+  - `release.py note-state` undoes the move and the rewritten links when the build refuses it.
+- **The 0.0.36 tools, at the owner's pre-cut walk**: `docs fingerprint` reports a changed step order as a warning,
+  never a failure (`d-5ed7e8-a63064`); `plan page` refuses a bare *none* in *Needs, risks and the fresh read*
+  (`d-5ed7e8-d0d593`); `docs lint` reads setext headings; `spec` checks a link's `#anchor`; `machine` refuses a lone
+  `[carrier]` table in the manifest; `usage forget CATEGORY` says how many measures it dropped.
+
 ## [0.0.35] - 2026-11-25
 
 **What a carrier runs at this update: nothing to do, and three habits change.** A close pushes in a command of its

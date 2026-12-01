@@ -205,7 +205,8 @@ thirteen are about the repository; 14 to 17 are about the session and the
 process it runs in; 18 and 19 are about how code is written and how the method
 enters a repository that already has its own way of doing things; 20 is about
 what may leave a repository at all; 21 names the four stages the work passes
-through and the failure each one has.
+through and the failure each one has; 22 is about the window the session
+reasons in, and what a compaction takes with it.
 
 ### 1. Every rule names its consequence and its enforcer
 
@@ -637,7 +638,7 @@ charged them for the privilege. The line is not subtle:
 | Mode | When | Shape |
 |---|---|---|
 | **Pre-flight** | before reading or writing, once (a bootstrap of a repository with content: after a short look) | one message (§*The pre-flight*); at most five questions, aim for three, each with the default you will take; `defaults` accepts them all; one line on what you are not asking |
-| **Decision review** | the human asks for it, or more of the human's decisions remain after reading than one message holds | the `decision-review` skill: the inventory of every decision goes together, then the human's decisions go **one per turn** (a theme of up to four if asked), until none is left; recorded before any plan |
+| **Decision review** | the human asks for it, or more of the human's decisions remain after reading than one message holds | the `decision-review` skill: the inventory of every decision goes together, then the human's decisions go **one per turn**, or by theme, up to four, where they are independent of one another, until none is left; **each answer is written where it belongs as it arrives**, not at the end |
 | **Fact interview** | facts only the human holds | your reading stated, for them to confirm or correct; no recommendation, since the fact is theirs; one fact per question, since a two-part question gets an answer that fits either part; a reason they did not give is never recorded |
 | **Parked** | while working alone, or mid-work with no channel opened | decide what is yours; write the rest to the roadmap as questions with a recommendation; raise them all at the next report |
 
@@ -655,6 +656,15 @@ human leaves you to work alone: a question that arrives in the middle of the wor
 has usually been answered by the code. It has not when a measurement overturned
 the premise; then ask at once. A question is never buried inside a long report,
 and is asked in the human's language and plain words.
+
+**Independent decisions are grouped by theme, up to four in one message**, and
+each one opens with a single line saying what is decided and what depends on it.
+One decision per turn is the decision walk's shape, not every question's: asked
+one at a time, independent choices cost the human a turn each and hide which of
+them the others wait on. Four is the cap because a question tool holds four and a
+longer instrument gets shorter, more uniform answers late in the run; a batch
+larger than the cap is split, never squeezed. A decision that depends on another
+is not independent and waits for it.
 
 **Every option is shown by example**, since that is how a human decides fast:
 
@@ -675,6 +685,29 @@ and is asked in the human's language and plain words.
   the others; humans often compose one from two offered options, so offer it.
 - **A mockup or a throwaway prototype only for a question about how it looks or
   feels**; a scenario walked through each option for an irreversible one.
+
+**Evaluating the trade-off before you ask.** A question whose options were never
+weighed is a question the human has to answer twice.
+
+1. **Name the axis in the repository's own units.** Not "heavier" — *"this adds
+   40 ms at p99"*, *"this is the first native dependency in a repository that is
+   currently script and data"*. An option priced in adjectives cannot be compared
+   with anything.
+2. **Say what each option forecloses**, not only what it costs today.
+3. **Count the exceptions.** If an option needs an exception to a stated rule,
+   *that* is the real price, and it has to be written into the roadmap **with a
+   name** — one mechanism, one owner, one way back. An exception nobody named
+   becomes the new rule.
+4. **Name the cheap reversible option**, and say so plainly when it is the one
+   you recommend.
+5. **Keep "do nothing" on the table.** It wins more often than it is offered.
+6. **Say what would change your answer.** A trade-off you cannot falsify is a
+   preference. *"If the target ever reports dropped frames, this measurement gets
+   redone and the conclusion may flip"* is an analysis; *"this should be fine"*
+   is not.
+
+Then recommend one. A trade-off presented without a recommendation is the work,
+undone.
 
 **A review turn has a fixed shape**, because the human is its final reviewer: the
 one who holds the knowledge to decide, but not your context.
@@ -722,7 +755,20 @@ an obligation, not a tidy-up.** The moment a change lands, some sentence
 somewhere became false; the cheapest time to fix it is while you still know
 which sentence.
 
-Write down, once, the map of *what changed → what must move*, as `docs-map.toml` at
+The map itself, to write once into the repository and follow every session:
+
+| What you changed | What must move, in the same change |
+|---|---|
+| A rule, or the answer to a settled question | the decisions log: a new row with a `d-` id, its Status, **enforcer column filled** |
+| A number some document claims | the document that owns that number, with the new measurement |
+| A file, a layer, a public name | the architecture document, and every map that names it |
+| Something the roadmap planned | that entry's **state**, and what is still missing |
+| A command, a flag, a task-runner entry | every document that quotes it — these go stale fastest |
+| A new dated record (research, a report, a plan) | its folder's index |
+| A user-visible behaviour | the guide written for the non-programmer, if the repo has one |
+| Anything at all | the changelog, including what went wrong on the way |
+
+Write it down, once, as `docs-map.toml` at
 the repository's root: each document agents load or follow, the paths it describes,
 a reason, and whether a change without it blocks or warns. It is short, it is
 repo-specific, and without it the decay is invisible until a session acts on a
@@ -848,7 +894,8 @@ This is cheap, it is the
 same evidence the red step would have given, and it catches the stub that is
 never consulted and the test that asserts the absence of the behaviour it is
 named for. Where the tree may not be stashed or reverted (`prompt-bootstrap.md`,
-*Working safely*), see the red after the code exists by moving the
+*Working safely*, whose recipes are in `method/topics/environment.md`), see the
+red after the code exists by moving the
 implementation file to a scratch directory and back, or by mutating; undo by
 editing forward, and prove the file is back with `git diff --exit-code <path>`.
 
@@ -873,6 +920,13 @@ stacks when it fires. A speed that matters is counted in a unit no machine chang
 its own that repeats and reports an interval — on a machine other sessions share,
 an absolute time measures the load. A test found red on the untouched base gets
 the strict expected-failure mark, not a sentence in the commit message.
+
+**Say which red each test showed**, in the report and in the review: a failing
+assertion; only a compile or import failure, which is weak, since the test never
+ran; none possible here (a device or a service absent), so the run is owed; passed
+on arrival, which makes it a *guard*, named so; or a mutation of the code standing
+in. A task whose tests are all weak is marked so, whatever its review says. The
+test runs in one command and its fix in the next, so the red is seen first.
 
 **Prevents:** a suite that certifies the implementation's bugs, and the specific
 agent failure of writing a green test around code it just wrote.
@@ -971,43 +1025,33 @@ carrier is private, is described only by a neutral kind, and **never has its
 carrier id written beside a description** — the id is what would join every
 other detail to it.
 
-**A carrier's confidential records stay in its private folder** (`.private/`, at the
-root; gitignored where the repository is public): no tool and no harvest reads it, and
-each file opens with the sentinel line the privacy check fails on anywhere else.
+**A carrier's confidential records stay in its private folder** (`.private/`, at
+the root, gitignored where the repository is public): no tool and no harvest
+reads it, and each file opens the sentinel line the privacy check fails on
+anywhere else.
 
-**Usage data is local, per user and consented.** It lives outside every repository
-(`bundle.py usage show` says where) and nothing is stored without the user's
-consent: the default is nothing, and a missing consent means never asked. Only the
-tool writes it (`usage add`). It never leaves the machine, except a generalised
-figure the user approves at a harvest as Evidence under this rule; a preference
-never leaves, even summarised. The close asks for consent (`usage needs-consent`).
-
-**A long background agent states its price first:** an estimate of time and tokens,
-and its model. When it returns, compare the actual, and with consent record both
-(`usage add agent_costs`).
+**Usage data, and a long delegate's price, are principle 22's** (`prompt-context.md`
+§*22. Context is a budget, and a summary is not a store*): usage data stays on the
+machine and is stored only as the user consented, and a long background agent states
+its estimate before it runs.
 
 **Privacy wins over record-keeping.** Where this rule meets "never lose
 information", this rule wins. Sensitive detail is generalised while the lesson
 is still useful, and deleted when the specific detail was its only value, or
-when it is obsolete and nothing current depends on it. Changelogs, history,
-evidence and every other record are **not exempt because they are history**: a
-record that is otherwise never rewritten may be rewritten or deleted by a privacy
-scrub, and the release that does it says so. A deletion is recorded generically —
-"carrier-specific detail removed for privacy" and the date — never by restating
-what was removed.
+when it is obsolete. Changelogs, history, evidence and every other record are
+**not exempt because they are history**: a record that is otherwise never
+rewritten may be rewritten or deleted by a privacy scrub, and the release that
+does it says so, generically — "carrier-specific detail removed for privacy" and
+the date — never by restating what was removed.
 
 **It holds whether or not you remember loading it.** An agent writing any file
 that travels — a proposal, `carrier.toml`, a note, a method document — applies
-the rule even when this section is not in its context — and
-does not trust itself to have applied it. The carrier-owned files are checked like
-the released ones. `bundle.py privacy` checks the tree against generic
-patterns (addresses, home paths, forge URLs, currency amounts, time-zone
-offsets, pinned versions, chosen ids, code identifiers in evidence, a record id
-beside a domain noun) and against this machine's own
-`~/.config/agent-guides/private-terms.txt`, which is never committed;
-`bundle.py verify` runs it. The one override is a `privacy-allow: <reason>` marker on the line,
-written only when the user explicitly says so; every run lists every allowance,
-so none is silent.
+the rule even when this section is not in its context, and does not trust itself
+to have applied it; the carrier-owned files are checked like the released ones.
+`bundle.py privacy` checks the tree against generic patterns and against this
+machine's own `~/.config/agent-guides/private-terms.txt`, which is never
+committed; `bundle.py verify` runs it, and `privacy --help` lists the patterns
+and the one override.
 
 **Prevents:** a private codebase, its customers or the people behind it being
 found by anyone who reads a public copy of the bundle — the one mistake in this
@@ -1025,18 +1069,43 @@ checking for. It is written from counted frictions in a set of repositories
 under one owner, so **treat the counts as one source**, and see the notes it
 points at for the evidence.
 
-**1. Plan — a plan that does not name its collisions is a plan for one branch.**
+#### 21.1 Plan
+
+**A plan that does not name its collisions is a plan for one branch.**
 A change that reshapes something every module reads lists, before it starts,
 every live branch and file it will collide with and the order the merges must
 take; where the shape itself changes, the plan carries a step in which both
-shapes are valid, so one task does not turn the whole branch red. The plan's
-estimates are in hours with a measured cost per task, and the estimate is kept
-beside what was actually spent — an estimate nobody compares afterwards never
-calibrates, and estimating in *sessions* stops meaning anything once agents run
-in parallel. **Check:** the plan names the branches it collides with, or says
-there are none.
+shapes are valid, so one task does not turn the whole branch red. **A plan is
+estimated in what is later measured** (agent wall minutes, tokens, review rounds
+per task), the actual written beside each as it lands, and the plan shows the
+ratio earlier plans measured; human hours only when asked, with their
+conversion — plans priced in them landed twenty to forty times faster, and
+nothing calibrated; *sessions* are no unit once agents run in parallel. The
+plan also lists **what it needs from unmerged work**, where that lives and which
+tasks wait on it, and a need with no row stops the task to report; **the risks a
+review must probe**, three to five, each with the test that pins it, which become
+the review's brief; and where the answer to an unknown would move tasks, it
+**opens with a priced spike** on a branch never merged, whose committed note maps
+each answer to the tasks it moves. **A plan gets a fresh read before its first
+task**: an agent that did not write it reads it against the code, for
+order, gaps, collisions and estimates, and each finding is fixed or answered.
+**A plan of several tasks maps criteria to tasks both ways**: each criterion a
+fact that is true or false, verified by a task; a task serving none is its own
+work item. The estimate names **the release it lands in** as well, and **the close
+compares the totals with the outcome**.
 
-**2. Settle the questions — an approval is not a confirmation.**
+> **Example.** "Any variant on demand" looked ready: the limit is an interface
+> constant, not a platform one. But **no data definition declares more variants
+> than the limit already allows**: interface for a problem that does not exist
+> yet, and saying so with the count stops it being picked up again next month.
+
+**Check:** the plan names the branches it collides with, or says there are none,
+every landed task has its actual beside its estimate, and the plan's fresh read
+is recorded.
+
+#### 21.2 Settle the questions
+
+**An approval is not a confirmation.**
 Decisions the agent reasoned on its own stay marked unconfirmed until the human
 touches each one; approving a design as a whole is given against its shape, not
 against each row, and rows approved in a block are replaced later often enough
@@ -1053,13 +1122,20 @@ other, ask a third question built from the case where they disagree instead of
 choosing. **Check:** every decision row says whose reasoning it is, and no row
 states the human's position without the human's words.
 
-**3. Build — the environment is part of the change.**
+#### 21.3 Build
+
+**The environment is part of the change.**
 An isolated working copy is not the working checkout: it lacks everything
 version control ignores, a delegate created in one starts from the branch it was
 cut from and not the one being worked on, and checks run inside it walk paths
 that only exist there. A gate runs against the index or a clean copy, never
 against the dirty tree, and a merge is chained to the gate exactly as a commit
-is. Work that was never run in its real environment is marked unverified in the
+is — by a hook, since the sentence alone recurred four times in one carrier: git
+runs `pre-merge-commit` before a merge that commits, so a stub that runs the
+pre-commit hook (`exec "$(dirname "$0")/pre-commit"`) holds it. It does not hold a
+merge finished by hand after a conflict (that commit runs `pre-commit`), a
+fast-forward (no commit, no hook), or `--no-verify` (no hook at all); by hand,
+`merge --no-commit`, the gate, then the commit. Work that was never run in its real environment is marked unverified in the
 first line of the report and goes into a batch with a named owner, because it
 fails almost entirely on its first real run and always for the same handful of
 reasons. Two written rules of one repository can contradict each other and the
@@ -1067,15 +1143,47 @@ agent will obey one of them without saying which: when a prohibition is added,
 reconcile the rule it collides with in the same change. **Check:** the gate
 passes from a clean copy of the index, not only from the working tree.
 
-**4. Review — a review per task does not see what breaks between tasks.**
+#### 21.4 Review
+
+**A review per task does not see what breaks between tasks.**
 Defects whose evidence lies outside the piece under review are the hardest to
 find, so the final review of the whole branch is not skipped however many tasks
 were approved one by one. A reviewer who did not write the code is independent
 of the author's assumptions and poorer in context: say which context it is
-given. A cap on re-review rounds assumes the target is fixed — when the human
-revises the rule between rounds the cap restarts, because the rounds are the
-target moving and not the reviewer failing to converge. **Check:** the branch
+given. The cap on re-review rounds (five) assumes the target is fixed — when
+the human revises the rule between rounds the count restarts at one, because
+the rounds are the target moving and not the reviewer failing to converge.
+Rounds end by severity, not by count: one carrier's rounds three to five still
+found medium defects in three lanes of four. **Check:** the branch
 has one review that read it whole, and the report says what it was given.
+
+**How the reviewer is run.** The reviewer subagent is installed from
+`.agents/agents/knowledge-reviewer.md` (in Claude Code,
+`.claude/agents/knowledge-reviewer.md`). Give it the diff and one line of intent,
+nothing else, and wait for its answer. It reads the cards, cites evidence from
+the repository for each, runs their checks (a check that needs a planted test
+runs in a scratch copy, or comes back as the test you must write), and returns
+findings; its reading never enters your context. The whole branch is offered
+before the close of a multi-task plan, with the plan and its decisions as intent.
+
+- **Fix the findings and nothing else**, then send only what changed for a
+  second review. **Re-review by severity**, which the reviewer assigns and the
+  author never lowers: *high*, data lost, security or a gate broken; *medium*, a
+  wrong result, lost rule or false claim someone would meet; *low*, wording or a
+  cosmetic edge. Rounds run while one finds medium or worse, stop when only low
+  remain (listed), and at five ask the user; a medium or high fix gets its own pass,
+  counted as a round. Re-reviews follow only a review asked for or accepted.
+- A finding you reject is reported with the evidence that rejects it.
+- Where no subagent can run (another assistant, a restricted session), do the
+  same here, in order: the card, the evidence, the check; and say in the report
+  that the review was not isolated.
+
+**What a card review costs.** Measured, the card review in a fresh context cost
+several times a session without it and made no task pass that the cards alone
+did not; that is why it runs on request and is not a default step. A whole-branch
+review of a finished multi-task plan is offered with its cost: in five repositories
+each took four to twenty minutes, about a hundred thousand tokens where counted
+(thin evidence: principle 19). Not for one small commit.
 
 **Where it is already written:** principle 15 holds how to ask; principle 17 how
 to price a process change; principle 18 the order of the test; principle 2 the
@@ -1087,17 +1195,71 @@ that collides at merge time, a decision nobody confirmed, a gate that passed on
 a tree nobody will commit, and a branch declared ready by reviews that never saw
 it whole.
 
+### 22. Context is a budget, and a summary is not a store
+
+**The window a session advertises is not the window it reasons in.** Accuracy
+falls when what matters sits in the middle of a long input, falls further with
+length and with distractors, and falls again once literal matches are removed;
+across the published tests about half the long-context models stop holding up
+well below their advertised size, and a focused input of a few hundred tokens
+has beaten a full history of about a hundred thousand. Long multi-turn work is
+less reliable than the same work asked once, and a wrong turn is rarely
+recovered inside the same conversation. Treat the window as a budget that is
+spent, not a room that is filled, and remember that **whatever enters the
+context is paid again at every later turn**.
+
+**A summary is not a store.** Every harness that compacts says the same thing:
+what must survive is written to a file the harness reads again from disk.
+Rewritten summaries lose domain detail and erode it further on each rewrite, and
+incremental structured updates beat whole rewrites. So:
+
+- **Write the session's state into files as it arrives, not at the close.** Each
+  answer beside the question it answered, each delegate's report as it lands,
+  and a short *where we are now* — the current step, the files in play and why,
+  the last verified fact with the command that verified it. What a compaction
+  reliably keeps is a standing rule restated from a file; what it reliably thins
+  is the reason behind a decision, the exact text of an error, and an answer
+  whose question is gone.
+- **Delegate large reads and long loops**, so the reading is paid once and the
+  main thread receives a short report rather than the material.
+- **After a wrong turn or several compactions, prefer a fresh session with a
+  written brief** to one more turn in the old one. Step 0's brief is exactly
+  that brief, which is why it is read from the repository and not remembered.
+
+> **Example.** A session opened on "keep adding roadmap items". Three lines of
+> the brief mattered: a task-runner change **staged by another session**, not to
+> be touched; the deploy path fixed twice in the last few entries, so anything
+> touching the build was hot; and the only roadmap item that cost the core
+> invariant nothing was one the human had not named. That last line changed what
+> got built — and none of it was in the session's head, because none of it could
+> have been.
+
+**A long background agent states its price first:** an estimate of wall time and
+tokens, and its model, corrected by the ratio the last recorded pairs showed. When
+it returns, write the actual beside it where the estimate was written, and with
+consent record both (`usage add agent_costs`). Several heavy gates run at once on
+one machine slow each other: price that contention, or run them in turn.
+
+**Usage data is local, per user and consented.** It lives outside every repository
+(`bundle.py usage show` says where) and nothing is stored without the user's
+consent: the default is nothing, and a missing consent means never asked. Only the
+tool writes it (`usage add`). It never leaves the machine, except a figure
+`usage measure` generalised and the user approved into one named record; a preference
+never leaves, even summarised. The close asks for consent (`usage needs-consent`).
+
+**Prevents:** a session that is confident and wrong because the fact it needed
+was in the part of the window it no longer reasons over, and a compaction that
+takes with it the only copy of what the session knew.
+
 ---
 
 ## Engineering standards
 
-The principles say what the repository must guarantee. This says what the code
-itself must look like. **These are the defaults the method assumes**; a host
-repository that has already decided differently keeps its decision (principle
-19), and the substitution goes in the `adapted` list of `.agents/carrier.toml`.
-
-Every standard here is stated as *what it prevents*, and every one of them is
-something an agent gets wrong in a characteristic way.
+What the code itself must look like, each standard stated as *what it prevents*
+and each one something an agent gets wrong in a characteristic way. **These are
+the defaults the method assumes**; a host repository that has already decided
+differently keeps its decision (principle 19), and the substitution goes in the
+`adapted` list of `.agents/carrier.toml`.
 
 ### Tests
 
@@ -1159,8 +1321,10 @@ last one is not part of the pyramid; it is the thing the pyramid is holding up.
 - **Comment the why; the what is the code's job.** `// increment i` is noise;
   `// the API returns 1-based pages and 0 means "no more"` is irreplaceable.
 - **The reason travels with the number.** A constant whose comment records the
-  measurement that produced it defends itself at the exact moment someone is
-  about to change it — which no document elsewhere can do.
+  measurement that produced it — *"any lower opacity let the background through
+  and the title stopped being readable"* — defends itself at the exact moment
+  someone is about to change it, against the next session, in a way no document
+  elsewhere can.
 - **Every public symbol says what it is for**, in one line, including what it
   does *not* do. The negative half is usually the useful half.
 - **A docstring's example is a test when the language lets it be** (doctest,
@@ -1184,14 +1348,13 @@ last one is not part of the pyramid; it is the thing the pyramid is holding up.
 ### Evaluation — how you know it works
 
 Four layers, and they answer different questions. A repo needs all four; most
-have one and believe they have four.
-
-| Layer | Answers | Example |
-|---|---|---|
-| The gate | did we break a rule we already knew about? | format, lint, types, tests, the structural audit |
-| The invariant test | does the one thing that must always be true still hold? | replay, round trip, seek-and-compare, clean-install smoke |
-| The pre-ship check | does it work **in the artefact we actually deliver**? | the built wheel, the release bundle, the container (principle 7) |
-| Looking at it | is the thing we produced any good? | render it, run it, read the output (principle 14) |
+have one and believe they have four. **The gate** — did we break a rule we
+already knew about: format, lint, types, tests, the structural audit. **The
+invariant test** — does the one thing that must always be true still hold:
+replay, round trip, seek-and-compare, clean-install smoke. **The pre-ship
+check** — does it work in the artefact we actually deliver: the built wheel, the
+bundle, the container (principle 7). **Looking at it** — is the thing we
+produced any good: render it, run it, read the output (principle 14).
 
 **For repositories that ship model behaviour, add a fifth: evals.** They are
 tests whose subject is non-deterministic, and they follow the same discipline
@@ -1199,11 +1362,15 @@ with two additions — a **frozen dataset** with the cases that have burned you,
 and a **recorded baseline** so a change is measured as a delta rather than
 argued about. Treat a dropped eval score exactly as a red test: it blocks.
 
-### The domain's own standards
+---
+
+## The domain's own standards
 
 Every domain has practices that are not general software engineering and that an
 agent will not infer. **Find them in Phase 2 and write them into the root file**,
-because they are the ones a well-read generalist agent will confidently violate.
+because they are the ones a well-read generalist agent will confidently violate
+— and because a coding session then reads them from the root file, where they
+are this repository's own, instead of reading every domain's list every time.
 
 | Domain | The standards that are not optional there |
 |---|---|
@@ -1606,7 +1773,7 @@ What it is, in two lines.
 **What it collides with.** The rule, by its id, and why the collision is real.
 **What is already in its favour.** The mechanisms that exist.
 **What must be decided first.** Questions, not tasks.
-**Estimate**, for a large item: the release it is cut into, and its cost in time and tokens, with what it rests on.
+**Estimate**: the release it is cut into, and its cost in agent wall minutes, tokens and review rounds, with what it rests on and the actual beside it once known.
 
 ## Closed by measurement
 Ideas retired by a number, with the number, so they stay retired.
@@ -2209,7 +2376,7 @@ open, a keep-awake held), or attend it.
   delegates cut while waiting and three background suites dead before finishing,
   then none across the two following sessions.
 - **Gates are serialised**, one per machine behind a lock (`flock`, `lockf`), or
-  each delegate stops at *staged, message saved* and the coordinator runs them one
+  each delegate stops at *staged, message saved* and the controller runs them one
   at a time: the gates, not the agents, compete for the machine.
 - **Every delegate brief carries four lines**, beside the standing rules it repeats: its scratch directory and its
   done-state; how to run the gate, and the lock; that its report is its final
@@ -2219,6 +2386,17 @@ open, a keep-awake held), or attend it.
   an `&&` chain returns the filter's status, so a red check lets the commit
   through. Where a gate is composed by hand, make it one script under
   `set -euo pipefail` so nobody composes it again.
+- **A red run is reported, never retried away**: a test that failed and then
+  passed on a rerun is a flaky test, a finding with both runs, not a pass; the
+  commit waits on the owner's word or a fix. Measured: a brief that named the case
+  did not stop one delegate from rerunning until green.
+- **Two roles, named in the plan, when work runs in lanes**: the *controller*
+  assigns tasks, dispatches the reviews, integrates onto the integration branch
+  and keeps the build the human tests; a *lane* owns a branch, a worktree and a
+  set of files, reports its base commit and its range, and never merges another
+  lane's dependency itself, since a merge made in two lanes is a conflict solved
+  twice. Heavy gates in several lanes on one machine slow each other more than
+  the split saves: serialise them, as above.
 - **A stalled delegate is not a failed task**: read its scratch directory and
   `git status`, then resume it by message. Check every report first-hand.
 
