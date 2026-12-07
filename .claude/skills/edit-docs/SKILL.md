@@ -1,5 +1,5 @@
 ---
-# Installed by bundle.py install-skills from the bundle's base and the LOCAL.md beside it; edit LOCAL.md, never this file; sha256 c937155299e73ba7
+# Installed by bundle.py install-skills from the bundle's base and the LOCAL.md beside it; edit LOCAL.md, never this file; sha256 466f838e0a470d45
 name: edit-docs
 description: "Use for documentation in any direction: writing a system's documentation, refreshing one the code has outrun, or improving and formatting an existing one level by level, with the meaning kept checked by `bundle.py docs`. Not for writing code."
 allowed-tools: Read, Grep, Glob, Bash, Edit, Write
@@ -8,7 +8,7 @@ topics: ["documentation"]
 
 # Edit docs
 
-**Load `method/topics/documentation.md` first**: the recipes for writing a system's
+**Load `.agents/method/topics/documentation.md` first**: the recipes for writing a system's
 documentation and for refreshing one the code has outrun, and the cards that carry them. The levels
 below are for an existing document whose meaning must survive the edit.
 

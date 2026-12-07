@@ -5,6 +5,20 @@ other; this file is how one warns the next. Write what went wrong and what was l
 what worked. Each entry's id comes from `python3 .agents/tools/bundle.py id s "<title>"`. The format
 reference is at the end of this file: insert new entries directly below this paragraph.
 
+## 2026-12-07 · s-7d2612-e0e14a — agent-guides 0.0.40 to 0.0.42
+
+**What.** The bundle in `.agents/` moved from 0.0.40 to 0.0.42 (0.0.41 included), spliced from the home with `release.py splice`; `install-skills` copied the bundle's skills, the new `prefs` among them. What a session here does differently: the guard (`bundle.py hook guard`, active only where the `ag-core` plugin is installed or the settings wire it) refuses a push to `main`, the flags that skip git hooks, discarding uncommitted work, a recursive removal outside the repository and reading or uploading secrets, and asks before a Bash write to a guard or to the settings; the owner's languages are stored with `bundle.py prefs` and stated at the session start, and this repository's documentation language is now `[language] documentation = "en"` in `carrier.toml`, as its instructions already said; the `close` skill lets the agent merge into `main` after the gate and a review unless the repository's own rule keeps merging for the owner (the repository's own rule wins here); the push of `main` stays the owner's. `proposals --prune` removed 0 proposals the home had received.
+
+**Areas.** `.agents/`, `.claude/skills/`, `.agents/carrier.toml` (`[language]`).
+
+**Why.** The owner asked for the release to be carried to this machine's repositories in a meta-session; branch `chore/agent-guides-0.0.42` from `origin/main`, pushed, not merged.
+
+**Review.** A read-only review of this repository's own rules against the release, before the splice. The gate's first run in the worktree failed at `check-ocaml`, `dune` not on the path; it passed under the main checkout's local opam switch (`opam env --switch=<checkout>`), which git ignores and a worktree does not carry. Also: the pre-commit hook's failure message suggests `--no-verify`, which the guard now refuses wherever it is wired; the message is this repository's to reword.
+
+**What was left undone.** Installing the `ag-core` plugin here, which is what turns on the guard and the automatic hooks, is the owner's choice.
+
+**Measured.** `bundle.py verify`: 0.0.42 verified; `install-skills --check`: current; the gate, `make check`: exit 0 (behave: 1 specs, 0 unexpected).
+
 ## 2026-12-01 · s-7d2612-38f3d8 — agent-guides 0.0.35 to 0.0.40
 
 **What.** The bundle in `.agents/` moved from 0.0.35 to 0.0.40, spliced from the home with `release.py splice`. What a session here does differently: `install-skills` copied the bundle's skills (`brief`, `close`, `decision-review`, `edit-docs`, `lanes`, `next`, `plan`, `user-walk`) into `.claude/skills/` beside this repository's own; the `knowledge-reviewer` copy in `.claude/agents/` was refreshed (it finds cards with `bundle.py lookup` instead of reading the index); `plan` takes a turn that asks for a plan and runs the `decision-review` round first; the harvest commits only what it wrote; `bundle.py close` counts delegates against `[delegates] at_once` (not declared here, so no ceiling is checked); a decision taken because it was reversible ends its Why with `reverse: ...`. `proposals --prune` removed 0 proposals.

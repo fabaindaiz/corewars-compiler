@@ -39,6 +39,7 @@ named), then install with `--force`.
 |---|---|
 | `close` | closing a session, a phase, or a hand-off to another machine; offered in one question before a push or deploy that ends a plan |
 | `next` | the user asks what to do now or next, or which process fits: what was read, three actions with cost and why now, one question; the processes and how to start each are in `../guide.md` |
+| `prefs` | the owner's language preferences shown or changed: the conversation's and the questions' per machine, the documentation's per repository (`bundle.py prefs`); asked once when none is stored |
 | `decision-review` | before planning: every decision of a spec or design listed, then the human's walked one per turn, each shown by example (`prompt-context.md` §15) |
 | `edit-docs` | improving, proofreading or formatting existing documentation, level by level, the meaning kept checked by `bundle.py docs` |
 | `plan` | work beyond one sitting, or a question about what it would cost: each task priced, the plan measured against what earlier plans took (`bundle.py plan calibrate`), the gates declared, the split proposed |

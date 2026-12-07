@@ -8,7 +8,7 @@ topics: [documentation]
 
 # Edit docs
 
-**Load `method/topics/documentation.md` first**: the recipes for writing a system's
+**Load `.agents/method/topics/documentation.md` first**: the recipes for writing a system's
 documentation and for refreshing one the code has outrun, and the cards that carry them. The levels
 below are for an existing document whose meaning must survive the edit.
 

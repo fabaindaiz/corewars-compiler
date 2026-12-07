@@ -220,7 +220,10 @@ session without being told: the uncommitted diff is their work.
 2. **Write each candidate in the form admission needs** (`knowledge/README.md`, *What a candidate
    carries*), with `bundle.py propose` (`proposals/README.md` names its fields): write the claim and the
    evidence into a scratch file first, the claim then `## Evidence`, and pass it with `--from FILE`, so no
-   shell rewrites a backtick or a dollar sign in them. **Generalise before it is written** (`prompt-context.md`, principle 20). **Consult the
+   shell rewrites a backtick or a dollar sign in them. A proposal's id seals its content, so a privacy warning
+   found after it costs a deletion and a new proposal: write each first into a scratch copy of the bundle
+   (`--tree` takes the bundle folder, not the repository), run `bundle.py privacy` there, answer every warning,
+   and only then propose into the carrier. **Generalise before it is written** (`prompt-context.md`, principle 20). **Consult the
    literature before writing anything**, and check each citation against its source: an established
    result is cited with what it contributes, a contradicting one kills or narrows the candidate, and
    nothing found is written as "none known".

@@ -28,7 +28,7 @@ From the hand-off's next items and what waits on the user, the moments in `skill
 elsewhere, and the moment each fits*), and what the reads found: a red check, unpushed or unmerged work, a long
 session with no close. A step this repository's own procedure does differently is proposed its way. A design
 decision on a change that touches state, a contract, data, security or verification is proposed as: look it up in
-`knowledge/INDEX.md` (or `bundle.py lookup`) and open the cards it links, then decide.
+`.agents/knowledge/INDEX.md` (or `bundle.py lookup`) and open the cards it links, then decide.
 
 ## 3. Rank
 

@@ -9,6 +9,82 @@ version it holds with `bundle.py changelog --since <its version>`.
 
 ## [Unreleased]
 
+## [0.0.42] - 2026-12-07
+
+### Changed
+
+- The `close` and `plan` skills: merging into the main branch is the agent's once the gate passes and the review
+  protocol has read the change, unless the repository's own rule keeps it for the human; the push of the main
+  branch is the human's, handed over as one command where the owner's settings or the guard refuse it.
+- The `prefs` skill says which wins against a repository's instruction file: the person's conversation and
+  questions preferences; the repository's rule for its documentation.
+- `cycle --cut` refuses a tree holding changes the release did not make, and an existing tag, before releasing;
+  it commits only what the release wrote and exits non-zero when the gate refuses.
+
+### Fixed
+
+- The guard reads git's abbreviated long options (`--no-veri`, `--har`, `--forc`) as git does; `~user` paths,
+  brace expansion and the repository's own `.git` in a recursive removal; a subshell's `cd`; a `<<` inside quotes;
+  a shell's or Python's flag value read as a script; `curl -H @file`; `git config unset core.hooksPath`.
+- The guard asks, rather than lets the command run, when it runs out of time or cannot start (an interpreter older
+  than 3.11): the wired command carries a fallback that answers *ask*.
+- The guard asks before a write to the local settings file and the host's user settings, where every hook can be
+  turned off.
+- The plugin's stop and after-edit hooks say nothing in a repository with no bundle, and write nothing there.
+- A `[hooks]` table in `carrier.toml` is read, no longer refused.
+- The guard reads every prefix git takes for a long option (`--h`, `--f`), a glob in a recursive removal as what it
+  matches, a quoted parenthesis and a commented `<<` as text, and a flag cluster ending in a valued flag; a host
+  setting asks before an Edit of the local and user settings files.
+
+## [0.0.41] - 2026-12-07
+
+### Added
+
+- Plugins: `ag-core` (the tool, the knowledge, the method, the agents and the automatic triggers), `ag-app`, `ag-docs`
+  and `ag-home`, with their marketplace, built from each release.
+- The automatic triggers, `bundle.py hook session-start|prompt|after-edit|stop`: the situation at the start, the
+  index rows a request matches, the checks after an edit, and the close's checks at the stop. They inform; only an
+  irreversible act or a real leak stops.
+- A thin carrier: `thin = "yes"` in `carrier.toml` keeps only the tool, the version, the checksums and the proposal
+  ledger; `verify`, `check-local` and the home's splice and gather read that layout, and `lookup` reads the installed
+  plugin's copy.
+- An agent may answer a privacy warning, never a failure, with `privacy-allow: agent: <reason>`; every run lists
+  those apart.
+- A brief asks what the work serves, when it is done, what makes it hard and which rules carry over, and asks the
+  delegate to mark what it verified apart from what it inferred.
+- The guard, `bundle.py hook guard`, a PreToolUse hook on Bash wired in `ag-core`: it refuses a push to `main`, the
+  flags that skip git hooks, discarding uncommitted work, a recursive removal outside the repository, a command
+  naming a secret, an upload from the disk and a download piped to a shell, in any spelling it can parse; it asks
+  before a Bash write to a guard. It reads through shell keywords, line continuations, wrappers with their flags,
+  command and process substitutions and input redirections; a command it cannot read is asked of the owner, and the
+  close lists each such failure.
+- `method/templates/blocks.md`: the table of every restriction, intended or accidental, with the enforcer that holds
+  it, and the two modes (the guard alone, or the sandbox as well, with a profile to start from).
+- `bundle.py prefs` and the `prefs` skill: the owner's language preferences, the conversation's and the questions' per
+  machine outside every repository, the documentation's (documents, records, code comments, commits) in
+  `carrier.toml`; the session start states them, or says to ask once.
+- `check-local` reads the host's settings against that table: a named rule, variable or guard the settings lack, a
+  program-wide allowance no row names, the bypass mode left reachable, a reader excluded from the sandbox.
+
+### Changed
+
+- The roadmap artifact: an entry may leave once its reason lives in a decision, a changelog entry or the history;
+  a rule proposes which, and the owner sees the batch.
+- The delegate count at a close is this session's alone when the host names the session.
+- Merging into `main` is the agent's once the gate passes and the review protocol has verified the change; the
+  push of `main` stays the owner's, refused by the guard. Rules name the tool that enforces them instead of an
+  absolute word (`prompt-context.md`, *A rule's strength is in its enforcer*).
+- A harvest writes each proposal first into a scratch copy of the bundle and checks its privacy there, so no
+  warning arrives after the proposal is sealed.
+- **Layout:** `carrier.toml` may hold a `[language]` table (`documentation`), and a carrier may declare
+  `thin = "yes"` to hold only the tool, the version, the checksums and its own files, with the rest from the
+  installed plugins.
+
+### Fixed
+
+- Skills name bundle files as `.agents/...`; the home refuses a bare `method/...` path in one before a cut.
+- `bundle.py turns` no longer prints the host's compaction summaries as the human's turns.
+
 ## [0.0.40] - 2026-12-01
 
 **Run `install-skills`, then `proposals --prune`.** `decision-review`'s description and `plan`'s body changed.

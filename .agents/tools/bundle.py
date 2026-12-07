@@ -97,6 +97,7 @@ import collections
 import datetime
 import fnmatch
 import functools
+import glob
 import hashlib
 import html
 import io
@@ -111,6 +112,8 @@ import statistics
 import subprocess
 import tarfile
 import tempfile
+import shlex
+import time
 import tomllib
 import unicodedata
 from collections import Counter
@@ -407,6 +410,7 @@ LARGE_NUMBER = re.compile(r"(?<![\w.,:/#@$€£¥-])(\d{1,3}(?:[,\u00a0\u202f ]\
 N_OF_M = re.compile(r"\b\d+\s+(?:of|out of)\s+(?:the\s+)?\d+\b")
 STANDARD_NUMBER = re.compile(r"\b(?:RFC|ISO|IEC|IEEE|PEP)[\s-]*(?:\d+\s*/\s*)*$")
 PRIVACY_ALLOW = re.compile("privacy-" + r"allow:[ \t]*([^`\n|]*?)[ \t]*(?:-->|\||$)")
+AGENT_WAIVER = re.compile(r"agent:\s*\S")
 IDS_ALLOW = re.compile("ids-" + r"allow:[ \t]*([^`\n]*?)[ \t]*(?:-->|$)")
 PLACEHOLDER_REASON = re.compile(r"^<[^>]*>$")
 PLACEHOLDER = re.compile(r"<[A-Za-z][\w .-]*>|\bexample\.(?:com|org|net)\b|\b(?:owner|OWNER)/(?:repo|REPO)\b|\b(?:YOUR|your)[-_]")
@@ -645,10 +649,16 @@ class PrivacyReport:
     def warnings(self) -> list[Finding]:
         return [f for f in self.findings if f.level == "WARN"]
 
+    @property
+    def agent_allowances(self) -> list[tuple[str, str]]:
+        """The waivers an agent wrote on its own judgement, for the owner's batch at the cut."""
+        return [(where, reason) for where, reason in self.allowances if AGENT_WAIVER.match(reason)]
+
     def notes(self) -> list[str]:
         """The warnings, every waiver, and which terms were checked: printed whether or not anything failed."""
         return ([f"  ! WARN {f.where} {f.rule}: {f.match}" for f in self.warnings]
-                + [f"  . allowed {where}: {reason}" for where, reason in self.allowances]
+                + [f"  . allowed {where}" + (" by an agent" if AGENT_WAIVER.match(reason) else "") + f": {reason}"
+                   for where, reason in self.allowances]
                 + [f"  ! WARN {self.terms}" if self.partial else f"  . {self.terms}"]
                 + ([f"  . {self.skipped}"] if self.skipped else []))
 
@@ -1113,7 +1123,7 @@ def _privacy_scan(targets: list[Target], terms: list[str], note: str, partial: b
                 found.append(Finding("FAIL", "allow-without-reason", where, "a waiver must say why, and who asked"))
             elif marker:
                 allowances.append((where, reason))
-                found = []
+                found = [f for f in found if f.level == "FAIL"] if AGENT_WAIVER.match(reason) else []
             findings += found
     said = (f"private terms on line{'s' if len(skipped) > 1 else ''} {', '.join(map(str, sorted(skipped)))} of the terms file "
             "skipped inside the repository they name (its folder or its origin remote); its proposals still checked") if skipped else ""
@@ -1697,6 +1707,8 @@ def decision_check(files: list[Path], today: datetime.date | None = None) -> tup
                                   f"but {by}'s Why does not say `supersedes {row.id}`")
             for old_id in SUPERSEDES.findall(row.why):
                 old = rows.get(old_id)
+                if old is None and f"supersedes {old_id} (removed:" in row.why:
+                    continue
                 if old is None:
                     errors.append(f"{row.where}: {row.id}: supersedes {old_id}, which this log does not hold")
                     continue
@@ -2054,10 +2066,54 @@ def dump_frontmatter(data: dict, comment: str | None = None, plain: bool = False
 
 
 CARRIER_FILE = "carrier.toml"
-CARRIER_TABLES = ("skills", "red_check", "delegates")
+CARRIER_TABLES = ("skills", "red_check", "delegates", "language", "hooks")
 CARRIER_KEYS = ("carrier", "adopted", "upstream", "log", "skills", "surfaces", "harvested_through", "harvested_gaps",
-               "adapted", "declined", "visibility", "private_folder", "lineage", "red_check", "delegates")
+               "adapted", "declined", "visibility", "private_folder", "lineage", "red_check", "delegates", "thin", "language", "hooks")
 VISIBILITIES = ("public", "private")
+THIN_FILES = ("README.md", "SHA256SUMS", "tools/bundle.py", "proposals/README.md", "proposals/RECEIVED.md",
+              "incoming/README.md")
+
+
+PLUGIN_ID = "ag-core@agent-guides"
+
+
+def release_tree(tree: Path, needs: str = "knowledge/INDEX.md") -> Path:
+    """The tree that holds `needs`: `tree` itself, or else the installed core plugin's copy of the release.
+
+    A thin carrier (`d-5ed7e8-6a42f6`) keeps the tool and not the knowledge, so a command reading the knowledge
+    finds it in the plugin the host installed, listed in `plugins/installed_plugins.json` under the host's
+    configuration folder (`$CLAUDE_CONFIG_DIR`, else `~/.claude`). The version the carrier holds wins over a newer
+    one, so a carrier reads the release it adopted. With no plugin, `tree` comes back as it is.
+    """
+    if (tree / needs).is_file():
+        return tree
+    registry = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude") / "plugins/installed_plugins.json"
+    try:
+        entries = json.loads(registry.read_text(encoding="utf-8")).get("plugins", {}).get(PLUGIN_ID, [])
+    except (OSError, ValueError, AttributeError):
+        return tree
+    found = [(str(e.get("version", "")), Path(e["installPath"]) / "bundle") for e in entries
+             if isinstance(e, dict) and e.get("installPath") and (Path(e["installPath"]) / "bundle" / needs).is_file()]
+    if not found:
+        return tree
+    held = bundle_version(tree) if (tree / "README.md").is_file() else None
+    same = [path for version, path in found if version == held]
+    if same:
+        return same[0]
+
+    def key(version: str) -> tuple[int, ...]:
+        return tuple(int(n) for n in version.split(".")) if SEMVER.match(version) else (-1,)
+
+    return max(found, key=lambda pair: key(pair[0]))[1]
+
+
+def is_thin(tree: Path) -> bool:
+    """Whether the carrier declares the thin layout. A carrier file that does not read is not thin: `verify`
+    reports the file itself."""
+    try:
+        return str((read_carrier(tree) or {}).get("thin", "")).strip().lower() == "yes"
+    except RefusedError:
+        return False
 HARVEST_SPAN = re.compile(r"^(?P<span>\d{4}-\d{2}-\d{2}\.\.\d{4}-\d{2}-\d{2})(?::\s*(?P<unread>\S.*))?$")
 
 
@@ -2585,8 +2641,11 @@ def read_checksums(tree: Path) -> dict[str, str]:
     return listed
 
 
-def checksum_problems(tree: Path) -> list[str]:
+def checksum_problems(tree: Path, thin: bool = False) -> list[str]:
     """Every shipped file that is missing, changed, or not listed; `sha256sum -c` sees only the first two.
+
+    With `thin`, a listed file outside `THIN_FILES` may be absent: the plugin carries it. One present is still
+    held to its checksum.
 
     A file that differs only by CRLF line endings gets a hint: a checkout that rewrote them changed the
     bytes, which is exactly what a checksum is for.
@@ -2601,7 +2660,8 @@ def checksum_problems(tree: Path) -> list[str]:
     for rel, digest in listed.items():
         path = tree / rel
         if not path.is_file():
-            problems.append(f"{rel}: listed in {CHECKSUMS} and missing")
+            if not (thin and rel not in THIN_FILES):
+                problems.append(f"{rel}: listed in {CHECKSUMS} and missing")
         elif sha256_file(path) != digest:
             data = path.read_bytes()
             hint = " (CRLF line endings: check out with eol=lf)" if b"\r\n" in data and hashlib.sha256(
@@ -2993,8 +3053,12 @@ def verify_problems(tree: Path, privacy: PrivacyReport | None = None, release: b
         if unreadable:
             return unreadable
     problems = [] if bundle_version(tree) else ["README.md: its frontmatter has no Semantic Versioning `version`"]
-    sessions = session_problems(tree)
-    problems += checksum_problems(tree) + link_problems(tree) + reachability_problems(tree) + topic_problems(tree) + router_problems(tree) + sessions
+    thin = not release and is_thin(tree)
+    if thin:
+        problems += checksum_problems(tree, thin=True)
+    else:
+        sessions = session_problems(tree)
+        problems += checksum_problems(tree) + link_problems(tree) + reachability_problems(tree) + topic_problems(tree) + router_problems(tree) + sessions
     privacy = privacy if privacy is not None else privacy_check(tree)
     problems += [f"privacy: {f.where} {f.rule}: {f.match}" for f in privacy.failures]
     problems += [f"privacy: {f.where} {f.rule}: {f.match} — a warning in a proposal, which the home's intake holds "
@@ -3029,7 +3093,7 @@ def verify_problems(tree: Path, privacy: PrivacyReport | None = None, release: b
             problems += docs_map_problems(tree.parent) + docs_ref_problems(tree.parent)
         problems += private_folder_problems(tree.parent, carrier)
     problems += usage_file_problems(tree.parent)
-    return problems + incoming_problems(tree) + installed_skill_problems(tree.parent, tree)
+    return problems + incoming_problems(tree) + ([] if thin else installed_skill_problems(tree.parent, tree))
 
 
 def usage_file_problems(repo: Path) -> list[str]:
@@ -3084,7 +3148,8 @@ def check_local(repo: Path) -> list[str]:
     the release as one left uncommitted, and git status saw only the second. The carrier's own files
     (its carrier file, its proposals, `incoming/`, evaluation reports) are never in the checksums.
     """
-    return [p for p in checksum_problems(repo / ".agents") if not p.startswith("incoming/")]
+    tree = repo / ".agents"
+    return [p for p in checksum_problems(tree, thin=is_thin(tree)) if not p.startswith("incoming/")]
 
 
 def check_local_all(repos: list[Path]) -> list[tuple[str, list[str]]]:
@@ -4619,21 +4684,93 @@ def machine_write(path: Path, waits: str | None, today: str | None = None) -> st
     return row
 
 
+
+HANDOFF_DENIED = re.compile(r"denied by your permission settings|PreToolUse:Bash hook error: guard \(")
+HANDOFF_DECLINED = "The user doesn't want to proceed with this tool use"
+_BASH_INPUT = re.compile(r"<bash-input>(.*?)</bash-input>", re.S)
+
+
+def _entry_texts(content: object) -> list[str]:
+    if isinstance(content, str):
+        return [content]
+    out = []
+    for item in content if isinstance(content, list) else []:
+        if not isinstance(item, dict):
+            continue
+        if item.get("type") == "text":
+            out.append(str(item.get("text") or ""))
+        elif item.get("type") == "tool_result":
+            inner = item.get("content")
+            out += _entry_texts(inner) if not isinstance(inner, str) else [inner]
+    return out
+
+
+def handoffs(repo: Path, home: Path | None = None, session: str | None = None) -> dict[str, int]:
+    """The commands that ended in the owner's hands, by reason, over one session's transcript (every one without)."""
+    counts: collections.Counter = collections.Counter()
+    for folder in transcript_dirs(repo, home):
+        for path in sorted(folder.glob(f"{session or '*'}.jsonl")):
+            said = ""
+            for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+                try:
+                    entry = json.loads(line)
+                except ValueError:
+                    continue
+                message = entry.get("message") if isinstance(entry, dict) else None
+                if not isinstance(message, dict):
+                    continue
+                content = message.get("content")
+                texts = _entry_texts(content)
+                if message.get("role") == "assistant":
+                    said = "\n".join(texts) or said
+                    continue
+                for text in texts:
+                    ran = [m.group(1).strip() for m in _BASH_INPUT.finditer(text)]
+                    if ran:
+                        for command in ran:
+                            counts["handed back" if _written_out(command, said) else "run on the owner's own"] += 1
+                    elif HANDOFF_DECLINED in text:
+                        counts["declined by the owner"] += 1
+                    elif HANDOFF_DENIED.search(text):
+                        counts["denied by a rule"] += 1
+                if isinstance(content, list) and any(_as_dict(i).get("type") == "tool_result" for i in content):
+                    said = ""
+    return dict(counts)
+
+
+def _written_out(command: str, said: str) -> bool:
+    """Whether the agent's last words gave this command whole: in backticks, or alone on a line."""
+    if not command:
+        return False
+    return f"`{command}`" in said or any(line.strip().removeprefix("$ ").strip() == command
+                                         for line in said.splitlines())
+
+
+def handoff_line(counts: dict[str, int]) -> str:
+    total = sum(counts.values())
+    if not total:
+        return "none this session"
+    parts = ", ".join(f"{n} {reason}" for reason, n in sorted(counts.items(), key=lambda p: -p[1]))
+    return (f"{total} handed to the owner: {parts}; a measure, never a target; an accidental block among them becomes "
+            "a row of the blocks table")
+
+
 def delegates_step(repo: Path) -> "CloseStep":
     """What the session delegated, against the ceiling this repository declares.
 
     Reported at every close, with or without a ceiling: a count nobody sees is a count nobody acts on,
     and the number is the one thing a controller cannot judge from inside its own run.
     """
-    problems = delegate_problems(repo)
+    session = os.environ.get("CLAUDE_CODE_SESSION_ID") or None
+    problems = delegate_problems(repo, session=session)
     if problems:
         return CloseStep("delegates", True, tuple(problems))
-    report = delegates(repo)
+    report = delegates(repo, session=session)
     if not report["launched"]:
         return CloseStep("delegates", False, ("none launched",))
     kinds = ", ".join(f"{n} {kind}" for kind, n in sorted(report["by_type"].items(), key=lambda p: -p[1]))
     return CloseStep("delegates", False, (f"{report['launched']} launched, at most {report['most_at_once']} "
-                                          f"at once ({kinds})",))
+                                          f"at once ({kinds}; {report['scope']})",))
 
 
 def machine_step(repo: Path) -> "CloseStep":
@@ -4894,6 +5031,1096 @@ def _red_remember(repo: Path, key: str) -> None:
 
 
 
+HOOK_BUDGET = 3 * 500
+HOOK_SITUATION = ("Situation: the host compacts the context on its own, so nothing ends early to save room. "
+                  "Checks run after each edit and at the stop and report here; they inform, and the work goes on to "
+                  "fix what they find. Only a real leak, an edit of a guard, an irreversible act or a release's cut "
+                  "stops for the owner; other questions wait for one batch at a named point.")
+
+
+def _hook_cap(text: str) -> str:
+    return text if len(text) <= HOOK_BUDGET else text[:HOOK_BUDGET - 40].rstrip() + "\n... (cut at the hook's budget)"
+
+
+
+PREF_KEYS = {"conversation": "machine", "questions": "machine", "documentation": "repository"}
+_LANGUAGE_TAG = re.compile(r"^[a-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$")
+_LANGUAGE_NAMES = {"en": ("english", "inglés", "ingles"), "es": ("spanish", "español", "espanol", "castellano"),
+                   "pt": ("portuguese", "português", "portugues"), "fr": ("french", "francés", "frances", "français"),
+                   "de": ("german", "alemán", "aleman", "deutsch"), "it": ("italian", "italiano")}
+
+
+def _prefs_file() -> Path:
+    return _config_dir() / "preferences.toml"
+
+
+def _language_tag(value: str) -> str:
+    word = value.strip().lower()
+    tag = next((t for t, names in _LANGUAGE_NAMES.items() if word in names), word)
+    if not _LANGUAGE_TAG.match(tag):
+        raise RefusedError(f"`{value}` is not a language tag (`en`, `es`, `pt-BR`) nor a language's name")
+    return tag
+
+
+def read_prefs(repo: Path) -> dict[str, str | None]:
+    """The stored preferences, None where nothing is stored."""
+    try:
+        machine = tomllib.loads(_prefs_file().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        machine = {}
+    try:
+        carrier = read_carrier(repo / ".agents") or {}
+    except RefusedError:
+        carrier = {}
+    documentation = _as_dict(carrier.get("language")).get("documentation")
+    return {"conversation": machine.get("conversation") if isinstance(machine.get("conversation"), str) else None,
+            "questions": machine.get("questions") if isinstance(machine.get("questions"), str) else None,
+            "documentation": documentation if isinstance(documentation, str) else None}
+
+
+def effective_prefs(repo: Path) -> dict[str, str | None]:
+    """The preferences as used: the questions follow the conversation unless set apart."""
+    stored = read_prefs(repo)
+    return {**stored, "questions": stored["questions"] or stored["conversation"]}
+
+
+def set_pref(repo: Path, key: str, value: str) -> str:
+    """Store one preference where it belongs; return the tag stored."""
+    if key not in PREF_KEYS:
+        raise RefusedError(f"`{key}` is not a preference; one of {', '.join(PREF_KEYS)}")
+    tag = _language_tag(value)
+    if PREF_KEYS[key] == "machine":
+        path = _prefs_file()
+        try:
+            current = tomllib.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            current = {}
+        current[key] = tag
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("# The owner's preferences on this machine, written by `bundle.py prefs set`.\n"
+                        + "".join(f'{k} = "{v}"\n' for k, v in sorted(current.items()) if isinstance(v, str)),
+                        encoding="utf-8")
+        return tag
+    carrier = repo / ".agents/carrier.toml"
+    if not carrier.is_file():
+        raise RefusedError("no `.agents/carrier.toml` here: the documentation's language is a carrier's field")
+    text = carrier.read_text(encoding="utf-8")
+    line = f'documentation = "{tag}"'
+    if re.search(r"(?m)^\[language\]\s*$", text):
+        section = re.search(r"(?ms)^\[language\]\s*$(.*?)(?=^\[|\Z)", text)
+        body = section.group(1)
+        body = re.sub(r"(?m)^documentation\s*=.*$", line, body) if re.search(r"(?m)^documentation\s*=", body) else "\n" + line + body
+        text = text[:section.start(1)] + body + text[section.end(1):]
+    else:
+        text = text.rstrip("\n") + f"\n\n[language]\n{line}\n"
+    tomllib.loads(text)
+    carrier.write_text(text, encoding="utf-8")
+    return tag
+
+
+def prefs_line(repo: Path) -> str:
+    """One line for the start of a session: the preferences, or the instruction to ask once."""
+    used = effective_prefs(repo)
+    if not used["conversation"]:
+        return ("Preferences: no conversation language is stored on this machine; ask the owner once, with the next "
+                "batch of questions (never mid-task), then store it with `bundle.py prefs set conversation <tag>`.")
+    shown = ", ".join(f"{k}: {v}" for k, v in used.items() if v)
+    return (f"Preferences (the owner's, stored): {shown}. Speak and ask in these; `bundle.py prefs` shows them and "
+            "`prefs set KEY VALUE` changes one when the owner states a change.")
+
+
+def hook_session_start(repo: Path, event: dict) -> str:
+    """The session's situation and the owner's preferences, stated once at its start and again after a compaction."""
+    return _hook_cap(HOOK_SITUATION + "\n" + prefs_line(repo))
+
+
+def hook_prompt(repo: Path, event: dict) -> str:
+    """The bundle's rows that may apply to the request, at most three, or nothing when the router declines."""
+    tree = next((t for t in (repo / ".agents", OWN_BUNDLE, release_tree(repo / ".agents"))
+                 if (t / "knowledge/INDEX.md").is_file()), None)
+    prompt = str(event.get("prompt") or "")
+    if not prompt.strip() or tree is None:
+        return ""
+    try:
+        hits = lookup(tree, lookup_query(prompt), 3)
+    except (OSError, ValueError, RefusedError):
+        return ""
+    if not hits:
+        return ""
+    lines = ["Rows of the bundle that may apply to this request (`bundle.py lookup`; read the card before acting):"]
+    for hit in hits:
+        card = tree / hit.card
+        shown = card.relative_to(repo).as_posix() if card.resolve().is_relative_to(repo.resolve()) else str(card)
+        lines.append(f"- {hit.do} -> {shown}" + (f" (wrong when: {hit.wrong_when})" if hit.wrong_when else ""))
+    return _hook_cap("\n".join(lines))
+
+
+def _after_edit_commands(repo: Path) -> list[str]:
+    """The checks a carrier declares for an edited file, `[hooks] after_edit` in its carrier file, `{file}` replaced."""
+    carrier = read_carrier(repo / ".agents") if (repo / ".agents").is_dir() else None
+    hooks = (carrier or {}).get("hooks") or {}
+    commands = hooks.get("after_edit") if isinstance(hooks, dict) else None
+    return [c for c in commands if isinstance(c, str)] if isinstance(commands, list) else []
+
+
+def hook_after_edit(repo: Path, event: dict) -> str:
+    """What the checks find in the file just edited: a leak or a warning, a Markdown problem, a carrier's own check."""
+    tool_input = event.get("tool_input") or {}
+    raw = tool_input.get("file_path") or tool_input.get("notebook_path") or ""
+    path = Path(raw)
+    if not raw or not path.is_file() or not (repo / ".agents" / CARRIER_FILE).is_file():
+        return ""
+    found: list[str] = []
+    report = privacy_check(paths=[path])
+    found += [f"privacy {f.level} {f.rule}: {f.match}" for f in report.findings]
+    if path.suffix == ".md":
+        problems, _ = docs_lint(path)
+        found += [f"docs: {p}" for p in problems]
+    for command in _after_edit_commands(repo):
+        done = subprocess.run(command.replace("{file}", shlex.quote(str(path))), shell=True, cwd=repo,
+                              capture_output=True, text=True, timeout=120)
+        if done.returncode != 0:
+            tail = (done.stdout + done.stderr).strip().splitlines()[-6:]
+            found += [f"`{command}` exited {done.returncode}"] + [f"  {line}" for line in tail]
+    if not found:
+        return ""
+    return _hook_cap(f"After the edit of {path.name}, the checks found (fix it, or answer a warning on its line):\n"
+                     + "\n".join(f"- {line}" for line in found))
+
+
+def _stop_seen_file(repo: Path) -> Path:
+    git_dir = Path(git(repo, "rev-parse", "--path-format=absolute", "--git-dir").strip())
+    return git_dir / "agent-guides" / "stop-seen.json"
+
+
+def hook_stop(repo: Path, event: dict, steps: Callable[[], list[CloseStep]] | None = None) -> str:
+    """The close's deterministic checks that fail, told once per session and per set of failures, never in a loop."""
+    if event.get("stop_hook_active") or not (repo / ".agents" / CARRIER_FILE).is_file():
+        return ""
+    failed = [s for s in (steps or (lambda: close_report(repo)))() if s.failed]
+    if not failed:
+        return ""
+    key = ",".join(sorted(s.name for s in failed))
+    session = str(event.get("session_id") or "")
+    try:
+        seen_file = _stop_seen_file(repo)
+        seen = json.loads(seen_file.read_text(encoding="utf-8")) if seen_file.is_file() else {}
+    except (OSError, ValueError, subprocess.CalledProcessError):
+        seen_file, seen = None, {}
+    if seen.get(session) == key:
+        return ""
+    if seen_file is not None:
+        seen[session] = key
+        seen_file.parent.mkdir(parents=True, exist_ok=True)
+        seen_file.write_text(json.dumps(seen), encoding="utf-8")
+    lines = ["Before stopping: these checks of the close fail (`bundle.py close`). Fix what is yours, or say why not:"]
+    for step in failed:
+        lines.append(f"- {step.name}: " + "; ".join(step.lines[:2]))
+    return _hook_cap("\n".join(lines))
+
+
+
+GUARD_PROTECTED = ("main",)
+GUARD_PATHS = (".claude/hooks/", ".claude/settings.json", ".claude/settings.local.json", ".githooks/")
+GUARD_FALLBACK = (" || printf '%s\\n' '{\"hookSpecificOutput\": {\"hookEventName\": \"PreToolUse\", \"permissionDecision\": \"ask\", \"permissionDecisionReason\": \"guard: it could not run here (an interpreter older than 3.11, or no python3); the owner decides\"}}'")
+GUARD_BUDGET = 8.0
+SECRET_TEXT = re.compile(
+    r"(?<![\w\\])(?:\.ssh(?=/|$|[^\w.-])|\.aws/(?:credentials|config)(?![\w.-])|\.config/gcloud(?![\w.-])"
+    r"|\.docker/config\.json|\.config/containers/auth\.json"
+    r"|\.env(?!\.(?:example|sample|template|dist)(?![\w.-]))(?:\.[\w-]+)?(?![\w.-]))")
+SECRET_PATH = re.compile(r"(?:^|/)(?:" + SECRET_TEXT.pattern + r")\S*$")
+_SHELLS = {"sh", "bash", "zsh", "dash", "ksh", "fish"}
+_INTERPRETERS = re.compile(r"^(?:python[\d.]*|node|ruby|perl|php|deno|bun)$")
+_OPERATORS = {"&&", "||", ";", "&", "|", "(", ")", ";;", "|&"}
+_KEYWORDS = {"if", "then", "else", "elif", "do", "while", "until", "{", "}", "!", "fi", "done", "esac"}
+_WRAPPERS = {
+    "sudo": {"-u", "-g", "-h", "-p", "-C", "-D", "-r", "-t", "-U", "-T", "--user", "--group", "--host", "--prompt",
+             "--chdir", "--close-from", "--other-user", "--role", "--type", "--command-timeout"},
+    "doas": {"-u", "-C"}, "nice": {"-n", "--adjustment"}, "nohup": set(), "time": set(), "command": set(),
+    "builtin": set(), "exec": {"-a"}, "caffeinate": {"-t", "-w"}, "setsid": set(), "stdbuf": {"-i", "-o", "-e"},
+    "ionice": {"-c", "-n", "-p", "-P", "-u"}, "arch": {"-arch"}, "watch": {"-n", "--interval"},
+    "timeout": {"-s", "--signal", "-k", "--kill-after"}, "env": {"-u", "--unset", "-C", "--chdir"},
+    "xargs": {"-I", "-L", "-n", "-P", "-s", "-d", "-E", "-a", "--max-args", "--max-procs", "--delimiter",
+              "--arg-file", "--max-lines", "--max-chars", "--replace"},
+    "chrt": set(), "taskset": set(), "unbuffer": set(),
+}
+_HEREDOC = re.compile(r"<<-?\s*(['\"]?)([A-Za-z_][\w-]*)\1")
+_MKTEMP = re.compile(r"\$\(\s*mktemp\b[^)]*\)")
+GUARD_TEMP = "/__mktemp__"
+GUARD_SUBST = "${__guard_subst__}"
+GUARD_FETCH = "${__guard_fetch__}"
+_GIT_ENV_HOOKS = re.compile(r"(?i)\bGIT_CONFIG_(?:KEY_\d+|PARAMETERS)=\S*core\.hookspath")
+_GREPS = {"grep", "egrep", "fgrep", "rg", "ag", "ack"}
+
+
+def _guard_heredocs(text: str) -> tuple[str, list[tuple[str, str]]]:
+    """The command without its heredoc bodies, and each body with the program that reads it."""
+    lines, kept, bodies, i = text.split("\n"), [], [], 0
+    while i < len(lines):
+        line = lines[i]
+        kept.append(line)
+        i += 1
+        for match in _HEREDOC.finditer(line):
+            if _guard_quoted(line, match.start()):
+                continue
+            body = []
+            while i < len(lines) and lines[i].strip() != match.group(2):
+                body.append(lines[i])
+                i += 1
+            i += 1
+            segment = re.split(r"&&|\|\||[;|(]", line[:match.start()])[-1].split()
+            owner = (_guard_unwrap(segment)[0] or [""])[0]
+            bodies.append((Path(owner).name, "\n".join(body)))
+    return "\n".join(kept), bodies
+
+
+def _guard_quoted(line: str, at: int) -> bool:
+    """Whether position `at` of a line is text: inside quotes, or after an unquoted `#` that starts a comment."""
+    quote, i = "", 0
+    while i < at:
+        ch = line[i]
+        if ch == "\\" and quote != "'":
+            i += 2
+            continue
+        if quote:
+            quote = "" if ch == quote else quote
+        elif ch in "'\"":
+            quote = ch
+        elif ch == "#" and (i == 0 or line[i - 1] in " \t;&|("):
+            return True
+        i += 1
+    return bool(quote)
+
+
+def _guard_substitutions(text: str) -> tuple[str, list[str]]:
+    """The command with each `$(...)`, backtick and `<(...)` replaced by a value unknown before it runs, and their
+    bodies, each a command of its own; a body that runs a download leaves a mark a shell or `eval` is refused on."""
+    out, bodies, i, quote = [], [], 0, ""
+    while i < len(text):
+        ch = text[i]
+        if quote == "'":
+            quote = "" if ch == "'" else quote
+            out.append(ch)
+            i += 1
+            continue
+        if ch == "\\" and i + 1 < len(text):
+            out.append(text[i:i + 2])
+            i += 2
+            continue
+        if ch == "'" and not quote:
+            quote = "'"
+        elif ch == '"':
+            quote = "" if quote == '"' else '"'
+        if text.startswith(("$(", "<(", ">("), i) and not text.startswith("$((", i):
+            depth, j = 1, i + 2
+            while j < len(text) and depth:
+                depth += {"(": 1, ")": -1}.get(text[j], 0)
+                j += 1
+            body = text[i + 2:j - 1 if not depth else j]
+        elif ch == "`":
+            j = text.find("`", i + 1)
+            j = len(text) if j < 0 else j + 1
+            body = text[i + 1:j - 1]
+        else:
+            out.append(ch)
+            i += 1
+            continue
+        bodies.append(body)
+        mark = GUARD_FETCH if _guard_fetches(body) else GUARD_SUBST
+        out.append(mark if ch != ">" else "/dev/null")
+        i = j
+    return "".join(out), bodies
+
+
+def _guard_fetches(body: str) -> bool:
+    """Whether a command's first program is a download."""
+    tokens = _guard_tokens(body)
+    first = tokens[:next((k for k, t in enumerate(tokens) if t in _OPERATORS), len(tokens))]
+    words = _guard_unwrap(first)[0]
+    return bool(words) and Path(words[0]).name in ("curl", "wget")
+
+
+def _guard_tokens(text: str) -> list[str]:
+    """Shell words and operators; an unquoted newline separates commands. A text shlex cannot read is split plainly."""
+    out, quote = [], ""
+    for ch in text:
+        if quote:
+            quote = "" if ch == quote else quote
+        elif ch in "'\"":
+            quote = ch
+        if quote and ch in "()":
+            out.append(_QUOTED_PAREN[ch])
+            continue
+        out.append("\n ; " if ch == "\n" and not quote else ch)
+    flat = "".join(out).replace("$(", " ( ").replace("`", " ; ")
+    try:
+        lexer = shlex.shlex(flat, posix=True, punctuation_chars=True)
+        lexer.whitespace_split = True
+        tokens = [part for token in lexer for part in _guard_split_punctuation(token)]
+        return [t if t in _QUOTED_PAREN.values() else t.translate(_UNQUOTE_PAREN) for t in tokens]
+    except ValueError:
+        return [w.strip("'\"") for w in re.findall(r"&&|\|\||[;&|()<>]+|[^\s;&|()<>]+", flat)]
+
+
+_QUOTED_PAREN = {"(": "\ue000", ")": "\ue001"}
+_UNQUOTE_PAREN = str.maketrans({v: k for k, v in _QUOTED_PAREN.items()})
+_PUNCTUATION = ("<<<", "&&", "||", ";;", "|&", ">>", "<<", ">&", "<&", "&>", ">|", "<>", ";", "&", "|", "(", ")", "<", ">")
+
+
+def _guard_split_punctuation(token: str) -> list[str]:
+    """shlex joins a run of punctuation (`);`, `)|`) into one token: split it into the operators it holds."""
+    if not token or any(ch not in "();<>|&" for ch in token):
+        return [token]
+    out, i = [], 0
+    while i < len(token):
+        op = next((o for o in _PUNCTUATION if token.startswith(o, i)), token[i])
+        out.append(op)
+        i += len(op)
+    return out
+
+
+def _guard_unwrap(words: list[str]) -> tuple[list[str], set[str]]:
+    """The command a line runs, and the wrappers it runs through: keywords, assignments, wrappers and their flags
+    stripped; `env -S`'s string read as words."""
+    seen: set[str] = set()
+    while words:
+        head = words[0]
+        if head in _KEYWORDS or re.match(r"^[A-Za-z_]\w*=", head):
+            words = words[1:]
+            continue
+        name = Path(head).name
+        if name not in _WRAPPERS:
+            break
+        seen.add(name)
+        takes, i = _WRAPPERS[name], 1
+        while i < len(words) and words[i].startswith("-") and words[i] != "-":
+            word = words[i]
+            if word == "--":
+                i += 1
+                break
+            if name == "env" and (word in ("-S", "--split-string") or word.startswith(("-S", "--split-string="))):
+                split = word.split("=", 1)[1] if "=" in word else word[2:] if word.startswith("-S") and word != "-S" \
+                    else (words[i + 1] if i + 1 < len(words) else "")
+                rest = words[i + 1:] if (word != "-S" and word != "--split-string") else words[i + 2:]
+                try:
+                    return _guard_unwrap(shlex.split(split) + rest)[0], seen
+                except ValueError:
+                    return split.split() + rest, seen
+            i += 2 if word in takes else 1
+        if name == "timeout" and i < len(words):
+            i += 1
+        if name == "chrt" and i < len(words):
+            i += 1
+        if name == "taskset" and i < len(words):
+            i += 1
+        words = words[i:]
+    return words, seen
+
+
+def _guard_expand(word: str, local: dict[str, str] | None = None) -> str | None:
+    """`~`, the command's own assignments and the environment expanded; None when a variable has no value here."""
+    if word == "~" or word.startswith("~/"):
+        word = str(Path.home()) + word[1:]
+    elif word.startswith("~"):
+        word = os.path.expanduser(word)
+    if re.search(r"\{[^}]*,", word):
+        return None
+    unknown = False
+
+    def value(match: re.Match) -> str:
+        nonlocal unknown
+        name = match.group(1) or match.group(2)
+        known = {**os.environ, **(local or {})}
+        if name not in known:
+            unknown = True
+            return ""
+        return known[name]
+
+    word = re.sub(r"\$\{(\w+)\}|\$(\w+)", value, word)
+    return None if unknown else word
+
+
+def _guard_path(word: str, cwd: Path, local: dict[str, str] | None = None) -> Path | None:
+    expanded = _guard_expand(word, local)
+    return None if expanded is None else Path(os.path.realpath(cwd / expanded))
+
+
+def _guard_inside(path: Path, repo: Path) -> bool:
+    """Inside the repository, a fresh `mktemp` folder, or the host's scratch folder for this repository's sessions
+    (`/tmp/claude-<uid>/<the repository's path, every other character a dash>/`): what the agent may remove."""
+    root = Path(os.path.realpath(repo))
+    scratch = Path(os.path.realpath(f"/tmp/claude-{os.getuid()}")) / _encoded(root)
+    return (path != root and path.is_relative_to(root)) or path.is_relative_to(GUARD_TEMP) or (
+        path != scratch and path.is_relative_to(scratch))
+
+
+def _guard_git_dirty(cwd: Path, untracked: bool, ignored: bool = False, paths: list[str] | None = None) -> int:
+    args = ["status", "--porcelain"] + (["--ignored"] if ignored else []) + (["--", *paths] if paths else [])
+    try:
+        lines = [l for l in git(cwd, *args).splitlines() if l.strip()]
+    except (subprocess.CalledProcessError, OSError):
+        return 0
+    return sum(1 for l in lines if l.startswith(("??", "!!")) == untracked)
+
+
+def _guard_branch(cwd: Path) -> str:
+    try:
+        return git(cwd, "symbolic-ref", "--short", "-q", "HEAD").strip()
+    except (subprocess.CalledProcessError, OSError):
+        return ""
+
+
+def _guard_opt(words: list[str], option: str) -> bool:
+    """Whether git could read one of the words as `option`: git takes any unambiguous prefix of a long option, down to
+    `--x`, so every prefix is read as it; an ambiguous one is refused by git as well, and over-reading it costs
+    nothing (the review of 0.0.42's fixes)."""
+    for word in words:
+        if word == "--":
+            return False
+        flag = word.split("=", 1)[0]
+        if flag.startswith("--") and len(flag) >= 3 and option.startswith(flag):
+            return True
+    return False
+
+
+def _guard_git(args: list[str], cwd: Path, raw: str) -> list[tuple[str, str]]:
+    found, configs, i = [], [], 0
+    while i < len(args) and args[i].startswith("-"):
+        flag = args[i]
+        if flag in ("-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env") and i + 1 < len(args):
+            if flag == "-C":
+                cwd = _guard_path(args[i + 1], cwd) or cwd
+            elif flag in ("-c", "--config-env"):
+                configs.append(args[i + 1])
+            i += 2
+            continue
+        if flag.startswith("--config-env="):
+            configs.append(flag.split("=", 1)[1])
+        elif flag.startswith("-c") and len(flag) > 2:
+            configs.append(flag[2:])
+        i += 1
+    if any(c.lower().startswith("core.hookspath") for c in configs):
+        found.append(("deny", "a `core.hooksPath` override skips the repository's git hooks; the gate always runs"))
+    if i >= len(args):
+        return found
+    sub, rest = args[i], args[i + 1:]
+    if _guard_opt(rest, "--no-verify"):
+        found.append(("deny", f"`git {sub} --no-verify` skips the git hooks; fix what the hook found instead"))
+    if sub == "commit":
+        for word in rest:
+            if word == "--":
+                break
+            if word.startswith("-") and not word.startswith("--"):
+                for letter in word[1:]:
+                    if letter == "n":
+                        found.append(("deny", "`git commit -n` skips the git hooks; fix what the hook found instead"))
+                    if letter in "mFcCtSu":
+                        break
+    elif sub == "push":
+        found += _guard_push(rest, cwd)
+    elif sub == "config":
+        keys = [w for w in rest if w.lower() == "core.hookspath"]
+        if keys:
+            at = rest.index(keys[0])
+            value = rest[at + 1] if at + 1 < len(rest) else None
+            if any(w in ("--unset", "--unset-all", "unset") for w in rest) or (
+                    value is not None and "--get" not in rest and value != ".githooks"):
+                found.append(("deny", "`core.hooksPath` points git at the repository's hooks; only `.githooks` is set"))
+    elif sub in ("reset", "checkout", "restore", "switch", "clean", "rm"):
+        found += _guard_discard(sub, rest, cwd)
+    return found
+
+
+def _guard_push(rest: list[str], cwd: Path) -> list[tuple[str, str]]:
+    takes = {"-o", "--push-option", "--receive-pack", "--exec"}
+    words, i = [], 0
+    while i < len(rest):
+        if rest[i] in takes or (rest[i].startswith("--") and "=" not in rest[i] and _guard_opt([rest[i]], "--repo")):
+            i += 2
+            continue
+        words.append(rest[i])
+        i += 1
+    flags = [w for w in words if w.startswith("-")]
+    positional = [w for w in words if not w.startswith("-")]
+    owner = ("deny", "a push to `main` is the owner's (`d-5ed7e8-0ccf86`): hand the owner `git push origin main` "
+                     "after the gate, the trailers and `privacy --commits` have printed")
+    if any(_guard_opt([f], o) for f in flags for o in ("--all", "--mirror", "--branches")):
+        return [owner]
+    named_remote = _guard_opt(rest, "--repo")
+    specs = positional if named_remote else positional[1:]
+    if not specs:
+        return [owner] if _guard_branch(cwd) in GUARD_PROTECTED else []
+    for spec in specs:
+        spec = spec.lstrip("+")
+        dst = spec.split(":", 1)[1] if ":" in spec else spec
+        if dst == "HEAD" or (not dst and ":" not in spec):
+            dst = _guard_branch(cwd)
+        if any(fnmatch.fnmatchcase(p, dst) for b in GUARD_PROTECTED for p in (b, f"refs/heads/{b}")):
+            return [owner]
+    return []
+
+
+def _guard_discard(sub: str, rest: list[str], cwd: Path) -> list[tuple[str, str]]:
+    def lose(count: int, what: str) -> list[tuple[str, str]]:
+        return [("deny", f"`git {sub}` would discard {what} ({count} path(s)), which git cannot bring back; "
+                         "`git stash` or commit first, or ask the owner")] if count else []
+
+    shorts = "".join(w[1:] for w in rest if w.startswith("-") and not w.startswith("--"))
+    forced = _guard_opt(rest, "--force") or "f" in shorts
+    if sub == "reset":
+        hard = _guard_opt(rest, "--hard")
+        return lose(_guard_git_dirty(cwd, untracked=False), "uncommitted changes") if hard else []
+    if sub == "rm":
+        if not forced or _guard_opt(rest, "--cached"):
+            return []
+        named = rest[rest.index("--") + 1:] if "--" in rest else [w for w in rest if not w.startswith("-")]
+        return lose(_guard_git_dirty(cwd, untracked=False, paths=named), "uncommitted changes")
+    if sub == "clean":
+        dry = "n" in shorts or _guard_opt(rest, "--dry-run")
+        if dry or not forced:
+            return []
+        return lose(_guard_git_dirty(cwd, untracked=True, ignored="x" in shorts or "X" in shorts), "untracked files")
+    if sub == "restore":
+        staged_only = (_guard_opt(rest, "--staged") or "S" in shorts) and not (
+            _guard_opt(rest, "--worktree") or "W" in shorts)
+        named = rest[rest.index("--") + 1:] if "--" in rest else [w for w in rest if not w.startswith("-")]
+        return [] if staged_only else lose(_guard_git_dirty(cwd, untracked=False, paths=named), "uncommitted changes")
+    if sub == "switch":
+        forced = forced or _guard_opt(rest, "--discard-changes")
+        return lose(_guard_git_dirty(cwd, untracked=False), "uncommitted changes") if forced else []
+    if "-b" in rest or "-B" in rest:
+        return []
+    paths = rest[rest.index("--") + 1:] if "--" in rest else [w for w in rest if not w.startswith("-") and (
+        w == "." or (cwd / w).exists())]
+    if forced:
+        return lose(_guard_git_dirty(cwd, untracked=False), "uncommitted changes")
+    if paths:
+        return lose(_guard_git_dirty(cwd, untracked=False, paths=paths), "uncommitted changes")
+    return []
+
+
+def _guard_names_secret(name: str, args: list[str]) -> bool:
+    """Whether a command names a secret as something to read. What `echo`, `printf` and git write or name is data, and
+    so is a search's pattern or glob; a word with spaces counts only when it ends in a secret's path."""
+    if name in ("echo", "printf", "git", ":", "true"):
+        return False
+    skip, pattern = False, name in _GREPS
+    for word in args:
+        if skip:
+            skip = False
+            continue
+        if name in _GREPS:
+            if word in ("-g", "--glob", "--iglob", "--exclude", "--include", "--exclude-dir", "-e", "--regexp"):
+                skip, pattern = True, pattern and word not in ("-e", "--regexp")
+                continue
+            if word.startswith(("--glob=", "--iglob=", "--exclude=", "--include=", "--exclude-dir=", "--regexp=")):
+                pattern = pattern and not word.startswith("--regexp=")
+                continue
+            if pattern and not word.startswith("-"):
+                pattern = False
+                continue
+        if re.search(r"\s", word):
+            if SECRET_PATH.search(word):
+                return True
+        elif any(SECRET_TEXT.search(part) for part in word.split("=")):
+            return True
+    return False
+
+
+def _guard_reads_program(name: str, args: list[str]) -> bool:
+    """Whether a shell or an interpreter takes its program from standard input, rather than from a script or flag."""
+    if not (name in _SHELLS or _INTERPRETERS.match(name)):
+        return False
+    inline = {"perl": "eE", "node": "ep", "php": "r", "ruby": "e"}.get(name, "c" if name in _SHELLS else "cm")
+    valued = "oO" if name in _SHELLS else "WX" if name.startswith("python") else ""
+    skip = False
+    for word in args:
+        if skip:
+            skip = False
+            continue
+        if valued and re.fullmatch(r"[-+][A-Za-z]+", word) and word[-1] in valued:
+            skip = True
+            continue
+        if word == "-":
+            return True
+        if word == "--":
+            continue
+        if word.startswith("--"):
+            if word in ("--eval", "--print", "--command") or word.startswith(("--eval=", "--print=")):
+                return False
+            continue
+        if word.startswith("-"):
+            if name in _SHELLS and "s" in word[1:]:
+                return True
+            if any(ch in inline for ch in word[1:]):
+                return False
+            continue
+        return False
+    return True
+
+
+def _guard_simple(words: list[str], cwd: Path, repo: Path, raw: str,
+                  local: dict[str, str] | None = None, stdin_file: bool = False) -> list[tuple[str, str]]:
+    """The findings for one simple command, already split from its operators and redirections."""
+    words = _guard_unwrap(words)[0]
+    if not words:
+        return []
+    name, args = (words[0] if words[0] == "." else Path(words[0]).name), words[1:]
+    found: list[tuple[str, str]] = []
+    secret = ("deny", "a secret is never read by the agent (`d-5ed7e8-ed03e4`); ask the owner for what it holds")
+    fetched = ("deny", "a download run as a program runs code nobody read (`d-5ed7e8-d58e6a`); download it, read it, "
+                       "then run it")
+    if _guard_names_secret(name, args):
+        found.append(secret)
+    inline_at = next((i + 1 for i, w in enumerate(args[:-1]) if w in ("-c", "-e", "--eval")), None)
+    inline = args[inline_at] if inline_at is not None else None
+    if name in ("eval", "source", "."):
+        if any(GUARD_FETCH in w for w in args):
+            found.append(fetched)
+        if name == "eval":
+            found += guard_findings(" ".join(args), cwd, repo)
+    elif name in _SHELLS or _INTERPRETERS.match(name):
+        script = next((w for w in args if not w.startswith("-")), None) if inline is None else inline
+        if script is not None and GUARD_FETCH in script:
+            found.append(fetched)
+    if inline is not None and name in _SHELLS:
+        found += guard_findings(inline, cwd, repo)
+    elif inline is not None and _INTERPRETERS.match(name) and SECRET_TEXT.search(inline):
+        found.append(secret)
+    if name == "git":
+        found += _guard_git(args, cwd, raw)
+    elif name == "rm":
+        found += _guard_rm(args, cwd, repo, local)
+    elif name in _GREPS or name == "find":
+        recursive = name in ("rg", "ag", "ack") or (name == "find" and any(
+            w in ("-exec", "-execdir", "-ok", "-okdir", "-delete") for w in args)) or any(
+            w in ("--recursive", "-r", "-R") or (re.match(r"^-[a-zA-Z]+$", w) and set(w[1:]) & {"r", "R"})
+            for w in args if name != "find")
+        home, root = Path(os.path.realpath(Path.home())), Path("/")
+        if recursive and any(_guard_path(w, cwd) in (home, root) for w in args if not w.startswith("-")):
+            found.append(("deny", "a recursive search over the home folder or the root reads every secret on the "
+                                  "machine (`d-5ed7e8-ed03e4`); search the repository"))
+    elif name in ("curl", "wget"):
+        found += _guard_upload(name, args, stdin_file)
+    writers = {"tee", "cp", "mv", "rm", "chmod", "chown", "truncate", "ln", "install", "touch", "sponge"}
+    in_place = (name == "sed" and any(re.match(r"^-[a-zA-Z]*i", w) or w.startswith("--in-place") for w in args)) or (
+        name == "perl" and any(re.match(r"^-[a-zA-Z]*i", w) for w in args)) or (
+        name in ("awk", "gawk") and ("inplace" in args or "-iinplace" in args))
+    if name in writers or in_place:
+        found += _guard_write([w for w in args if not w.startswith("-")], cwd, repo, local)
+    elif name == "dd":
+        found += _guard_write([w[3:] for w in args if w.startswith("of=")], cwd, repo, local)
+    return found
+
+
+def _guard_rm(args: list[str], cwd: Path, repo: Path, local: dict[str, str] | None = None) -> list[tuple[str, str]]:
+    flags = [w for w in args if w.startswith("-") and w != "--"]
+    recursive = any(w == "--recursive" or (not w.startswith("--") and set(w[1:]) & {"r", "R"}) for w in flags)
+    if not recursive:
+        return []
+    targets = args[args.index("--") + 1:] if "--" in args else [w for w in args if not w.startswith("-")]
+    expanded: list[str] = []
+    for target in targets:
+        word = _guard_expand(target, local)
+        matches = sorted(glob.glob(str(cwd / word), include_hidden=True)) if word and re.search(r"[*?\[]", word) else []
+        expanded += matches or [target]
+    for target in expanded:
+        path = _guard_path(target, cwd, local)
+        if path is None:
+            return [("deny", f"`rm -r {target}`: a value not known before the command runs would make the path "
+                             "anything; name the path")]
+        if not _guard_inside(path, repo):
+            return [("deny", f"`rm -r {target}` removes {path}, outside the repository, which no git can bring "
+                             "back; remove inside the repository, or ask the owner")]
+        if path.is_relative_to(Path(os.path.realpath(repo)) / ".git"):
+            return [("deny", f"`rm -r {target}` removes the repository's own history, which no git can bring back; "
+                             "ask the owner")]
+    return []
+
+
+def _guard_upload(name: str, args: list[str], stdin_file: bool = False) -> list[tuple[str, str]]:
+    """Whether `curl` or `wget` sends a file from the disk: `@file`, `name@file`, `<file`, an upload flag, or
+    standard input when the command reads it from a file."""
+    upload = [("deny", f"`{name}` would send a file from the disk (`d-5ed7e8-d58e6a`); ask the owner")]
+
+    def from_disk(flag: str, value: str) -> bool:
+        if flag in ("-T", "--upload-file", "--post-file", "--body-file"):
+            return value != "-" or stdin_file
+        if flag in ("-H", "--header"):
+            return value.startswith("@") and (value != "@-" or stdin_file)
+        if flag in ("-d", "--data", "--data-binary", "--data-ascii", "--json"):
+            return value.startswith("@") and (value != "@-" or stdin_file)
+        if flag == "--data-urlencode":
+            return bool(re.match(r"^[^=@]*@", value)) and (not value.endswith("@-") or stdin_file)
+        if flag in ("-F", "--form"):
+            return bool(re.search(r"=[@<](?!-(?:;|$))", value)) or (bool(re.search(r"=[@<]-", value)) and stdin_file)
+        return False
+
+    longs = {"--upload-file", "--post-file", "--body-file", "--data", "--data-binary", "--data-ascii", "--json",
+             "--data-urlencode", "--form", "--header"}
+    shorts = {"d": "-d", "T": "-T", "F": "-F", "H": "-H"} if name == "curl" else {}
+    valued = set("oXAeuUxEKbcwmrCPQyYz")
+    i = 0
+    while i < len(args):
+        word, nxt = args[i], args[i + 1] if i + 1 < len(args) else ""
+        if word.startswith("--"):
+            flag, eq, value = word.partition("=")
+            if flag in longs:
+                if from_disk(flag, value if eq else nxt):
+                    return upload
+                i += 1 if eq else 2
+                continue
+        elif word.startswith("-") and len(word) > 1:
+            for k, ch in enumerate(word[1:], 1):
+                if ch in shorts:
+                    if from_disk(shorts[ch], word[k + 1:] or nxt):
+                        return upload
+                    break
+                if ch in valued:
+                    break
+        i += 1
+    return []
+
+
+def _guard_user_settings() -> tuple[Path, ...]:
+    """The host's user-level settings files, where a hook can be turned off for every repository."""
+    base = Path(os.path.realpath(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude"))
+    return (base / "settings.json", base / "settings.local.json")
+
+
+def _guard_write(paths: list[str], cwd: Path, repo: Path, local: dict[str, str] | None = None) -> list[tuple[str, str]]:
+    root = Path(os.path.realpath(repo))
+    for word in paths:
+        path = _guard_path(word, cwd, local)
+        if path is not None and path in _guard_user_settings():
+            return [("ask", f"`{path}` is the host's user settings, where every guard can be turned off "
+                            "(`d-5ed7e8-c343b6`): a change to it is the owner's to approve")]
+        if path is None or not path.is_relative_to(root) or path == root:
+            continue
+        rel = path.relative_to(root).as_posix()
+        if any(rel == g.rstrip("/") or rel.startswith(g) or g.startswith(rel + "/") for g in GUARD_PATHS):
+            return [("ask", f"`{rel}` is or holds a guard (`d-5ed7e8-c343b6`): a change to it is the owner's to "
+                            "approve")]
+    return []
+
+
+def guard_findings(text: str, cwd: Path, repo: Path) -> list[tuple[str, str]]:
+    """Every finding in a command line: each simple command, each pipeline, each substitution, each heredoc fed to
+    an interpreter."""
+    found: list[tuple[str, str]] = []
+    if _GIT_ENV_HOOKS.search(text):
+        found.append(("deny", "a `core.hooksPath` override skips the repository's git hooks; the gate always runs"))
+    text, bodies = _guard_heredocs(_MKTEMP.sub(GUARD_TEMP, text))
+    for owner, body in bodies:
+        if owner in _SHELLS:
+            found += guard_findings(body, cwd, repo)
+        elif SECRET_TEXT.search(body) and _INTERPRETERS.match(owner):
+            found.append(("deny", "a secret is never read by the agent (`d-5ed7e8-ed03e4`); ask the owner for what it holds"))
+    text, inner = _guard_substitutions(re.sub(r"\\\n", "", text))
+    for body in inner:
+        found += guard_findings(body, cwd, repo)
+    local: dict[str, str] = {}
+    tokens = _guard_tokens(text)
+    stage: list[str] = []
+    pipeline: list[tuple[str, list[str], set[str]]] = []
+
+    def end_stage() -> None:
+        nonlocal cwd
+        words, stdin_file, i = [], False, 0
+        while i < len(stage):
+            word = stage[i]
+            redirect = i + 1 < len(stage) and re.fullmatch(r"[<>&]+\|?", stage[i + 1])
+            if re.fullmatch(r"\d+", word) and redirect:
+                i += 1
+                continue
+            if re.fullmatch(r"[<>&]+\|?", word) and ">" in word and not word.endswith("&"):
+                if i + 1 < len(stage):
+                    found.extend(_guard_write([stage[i + 1]], cwd, repo, local))
+                i += 2
+                continue
+            if word in ("<", "<>") and i + 1 < len(stage):
+                target = stage[i + 1]
+                if SECRET_TEXT.search(target):
+                    found.append(("deny", "a secret is never read by the agent (`d-5ed7e8-ed03e4`); ask the owner "
+                                          "for what it holds"))
+                stdin_file = stdin_file or target != "/dev/null"
+                i += 2
+                continue
+            if re.fullmatch(r"[<>&]+", word):
+                i += 2
+                continue
+            words.append(word)
+            i += 1
+        while words and (words[0] in _KEYWORDS or re.match(r"^\w+=", words[0])):
+            head = words.pop(0)
+            if "=" in head:
+                name, value = head.split("=", 1)
+                expanded = _guard_expand(value, local)
+                if expanded is not None:
+                    local[name] = expanded
+        if words and words[0] in ("cd", "pushd"):
+            target = words[1] if len(words) > 1 else "~"
+            path = _guard_path(target, cwd, local)
+            if SECRET_TEXT.search(target) or (path is not None and SECRET_TEXT.search(path.as_posix())):
+                found.append(("deny", "a secret's folder is never entered by the agent (`d-5ed7e8-ed03e4`); ask the "
+                                      "owner for what it holds"))
+            cwd = path or cwd
+        elif words:
+            found.extend(_guard_simple(words, cwd, repo, text, local, stdin_file))
+            unwrapped, through = _guard_unwrap(words)
+            if unwrapped:
+                pipeline.append((Path(unwrapped[0]).name, unwrapped[1:], through))
+        stage.clear()
+
+    outer: list[Path] = []
+    for token in tokens + [";"]:
+        if token in _OPERATORS:
+            end_stage()
+            if token == "(":
+                outer.append(cwd)
+            elif token == ")" and outer:
+                cwd = outer.pop()
+            if token not in ("|", "|&"):
+                fetch = next((k for k, (n, _, _) in enumerate(pipeline) if n in ("curl", "wget")), None)
+                if fetch is not None and any(
+                        _guard_reads_program(n, a) or ("xargs" in through and (n in _SHELLS or _INTERPRETERS.match(n)))
+                        for n, a, through in pipeline[fetch + 1:]):
+                    found.append(("deny", "a download piped into a shell or an interpreter runs code nobody read "
+                                          "(`d-5ed7e8-d58e6a`); download it, read it, then run it"))
+                pipeline.clear()
+        else:
+            stage.append(token)
+    return found
+
+
+
+BLOCKS_TABLES = ("meta/blocks.md", "docs/blocks.md")
+_PERMISSION_RULE = re.compile(r"^(?:Bash|Read|Edit|Write|WebFetch|Agent)\(.+\)$")
+_BROAD_ALLOW = re.compile(r"^Bash(?:\((?:\*|(?:curl|wget|ssh|scp|rsync|nc|rm|git|gh|python[\d.]*|node|ruby|perl|php|deno|bun"
+                          r"|npx|sh|bash|zsh|sudo|docker|env|xargs|eval|exec|source|find|cat|awk|gawk|sed|time|nohup"
+                          r"|timeout|nice)(?: \*|:\*))\))?$")
+_EXCLUDED_READERS = {"cat", "head", "tail", "less", "more", "cp", "tar", "zip", "find", "grep", "rg", "curl", "wget",
+                     "docker", "podman", "env", "xargs"}
+
+
+def _as_dict(value: object) -> dict:
+    return value if isinstance(value, dict) else {}
+
+
+def _as_list(value: object) -> list:
+    return value if isinstance(value, list) else []
+
+
+def _settings_files(repo: Path) -> list[tuple[str, dict]]:
+    out = []
+    for shown, path in (("the user settings", user_settings_path()),
+                        (".claude/settings.json", repo / ".claude/settings.json"),
+                        (".claude/settings.local.json", repo / ".claude/settings.local.json")):
+        try:
+            data = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+        except (ValueError, OSError):
+            data = {}
+        out.append((shown, _as_dict(data)))
+    return out
+
+
+def _guard_wired(files: list[tuple[str, dict]]) -> bool:
+    """Whether the guard runs before every Bash command: a PreToolUse hook whose matcher takes Bash, in a settings file
+    or the installed and enabled core plugin, with no settings file turning every hook off."""
+    if any(d.get("disableAllHooks") is True for _, d in files):
+        return False
+
+    def takes_bash(matcher: str) -> bool:
+        try:
+            return matcher in ("", "*") or bool(re.fullmatch(matcher, "Bash"))
+        except re.error:
+            return False
+
+    for _, data in files:
+        for entry in _as_list(_as_dict(data.get("hooks")).get("PreToolUse")):
+            entry = _as_dict(entry)
+            if takes_bash(str(entry.get("matcher") or "")) and any(
+                    "hook guard" in str(_as_dict(h).get("command") or "") for h in _as_list(entry.get("hooks"))):
+                return True
+    enabled = [_as_dict(d.get("enabledPlugins")).get(PLUGIN_ID) for _, d in files]
+    if next((e for e in reversed(enabled) if e is not None), True) is False:
+        return False
+    plugin = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude") / "plugins/installed_plugins.json"
+    try:
+        return PLUGIN_ID in _as_dict(_as_dict(json.loads(plugin.read_text(encoding="utf-8"))).get("plugins"))
+    except (OSError, ValueError):
+        return False
+
+
+def settings_warnings(repo: Path) -> list[str]:
+    """What the blocks table says holds and the host's settings do not, and what the settings open that it does not name."""
+    table = next((repo / t for t in BLOCKS_TABLES if (repo / t).is_file()), None)
+    if table is None:
+        return []
+    rows = [line for line in table.read_text(encoding="utf-8").splitlines()
+            if line.startswith("|") and not re.match(r"^\|[\s|:-]+\|$", line)][1:]
+    files = _settings_files(repo)
+    rules = {key: {str(r) for _, d in files for r in _as_list(_as_dict(d.get("permissions")).get(key))}
+             for key in ("allow", "deny", "ask")}
+    env = {k for _, d in files for k in _as_dict(d.get("env"))}
+    guarded = _guard_wired(files)
+    named: set[str] = set()
+    out: list[str] = []
+    for row in rows:
+        cells = [c.strip() for c in row.strip("|").split("|")]
+        spans = re.findall(r"`([^`]+)`", row)
+        named |= set(spans)
+        if len(cells) < 3 or not cells[2].lower().startswith("intended"):
+            continue
+        action = cells[0]
+        for match in re.finditer(r"`([^`]+)`", row):
+            rule = match.group(1)
+            if not _PERMISSION_RULE.match(rule) or "..." in rule:
+                continue
+            said = re.findall(r"\b(deny|ask|allow)", row[:match.start()].lower())
+            wanted = (said[-1],) if said else ("allow", "deny", "ask")
+            if not any(rule in rules[key] for key in wanted):
+                out.append(f"blocks: '{action}' names `{rule}`, which no settings file holds"
+                           + (f" under `{wanted[0]}`" if said else ""))
+        for name in sorted(set(re.findall(r"\bCLAUDE_CODE_[A-Z_]+\b", row))):
+            if name not in env:
+                out.append(f"blocks: '{action}' names `{name}`, which no settings file's `env` sets")
+        if "guard hook" in row and not guarded:
+            out.append(f"blocks: '{action}' is held by the guard hook, which no settings file nor installed plugin wires "
+                       "(`bundle.py hook guard` as a PreToolUse hook on Bash)")
+    for shown, data in files:
+        for rule in _as_list(_as_dict(data.get("permissions")).get("allow")):
+            if _BROAD_ALLOW.match(str(rule)) and rule not in named:
+                out.append(f"settings: `{rule}` is allowed in {shown}, any argument with no prompt, and "
+                           f"{table.relative_to(repo).as_posix()} has no row for it")
+    if not any(_as_dict(d.get("permissions")).get("disableBypassPermissionsMode") == "disable" for _, d in files):
+        out.append("settings: the bypass mode is reachable (`permissions.disableBypassPermissionsMode` is not "
+                   "`\"disable\"`): it skips every prompt, the guards' included")
+    sandbox: dict = {}
+    for _, data in files:
+        sandbox.update(_as_dict(data.get("sandbox")))
+    if sandbox.get("enabled") is True:
+        for pattern in _as_list(sandbox.get("excludedCommands")):
+            program = Path((re.split(r"[\s:]", str(pattern).strip()) or [""])[0]).name
+            if program in _SHELLS or _INTERPRETERS.match(program) or program in _EXCLUDED_READERS:
+                out.append(f"settings: `{pattern}` runs outside the sandbox (`sandbox.excludedCommands`), where its "
+                           "reads of secrets are not denied; name a narrower command")
+    return list(dict.fromkeys(out))
+
+
+def guard_verdict(repo: Path, command: str, cwd: Path | None = None) -> tuple[str, str]:
+    """`deny`, `ask` or ``, with the reasons: the strictest finding wins, and each reason is said once."""
+    found = guard_findings(command or "", Path(cwd or repo), Path(repo))
+    for level in ("deny", "ask"):
+        reasons = list(dict.fromkeys(r for l, r in found if l == level))
+        if reasons:
+            return level, " ".join(reasons)
+    return "", ""
+
+
+def hook_guard(repo: Path, event: dict) -> str:
+    """The host's PreToolUse answer for a Bash command, or nothing when the command passes."""
+    if event.get("tool_name") != "Bash":
+        return ""
+    command = str((event.get("tool_input") or {}).get("command") or "")
+    try:
+        decision, reason = _guard_timed(repo, command, Path(event.get("cwd") or repo))
+    except Exception as exc:
+        _guard_failed(repo, str(event.get("session_id") or ""), command, exc)
+        decision, reason = "ask", (f"the guard could not read this command ({type(exc).__name__}: {exc}); the owner "
+                                   "approves or refuses it, and the close lists it (`d-5ed7e8-ca4f26`)")
+    if not decision:
+        return ""
+    return json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": decision,
+                                              "permissionDecisionReason": f"guard (`meta/blocks.md`): {reason}"}})
+
+
+class GuardTimeout(Exception):
+    """The guard ran past its budget."""
+
+
+def _guard_timed(repo: Path, command: str, cwd: Path) -> tuple[str, str]:
+    """The verdict within `GUARD_BUDGET` seconds, or `GuardTimeout`: a slow read asks, never lets the host run it."""
+    import signal
+    import threading
+    if threading.current_thread() is not threading.main_thread() or not hasattr(signal, "setitimer"):
+        return guard_verdict(repo, command, cwd)
+
+    def expire(signum: int, frame: object) -> None:
+        raise GuardTimeout(f"no verdict within {GUARD_BUDGET:g} s")
+
+    previous = signal.signal(signal.SIGALRM, expire)
+    started = time.monotonic()
+    delay, interval = signal.setitimer(signal.ITIMER_REAL, GUARD_BUDGET)
+    try:
+        return guard_verdict(repo, command, cwd)
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, previous if previous is not None else signal.SIG_DFL)
+        if delay:
+            signal.setitimer(signal.ITIMER_REAL, max(delay - (time.monotonic() - started), 0.001), interval)
+
+
+def _guard_failures_file(repo: Path) -> Path:
+    git_dir = Path(git(repo, "rev-parse", "--path-format=absolute", "--git-dir").strip())
+    return git_dir / "agent-guides" / "guard-failures.jsonl"
+
+
+def _guard_failed(repo: Path, session: str, command: str, exc: BaseException) -> None:
+    """One line per failure, in the clone's git folder: local, never committed, read by the close."""
+    try:
+        path = _guard_failures_file(repo)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("a", encoding="utf-8") as out:
+            out.write(json.dumps({"session": session, "command": command[:400],
+                                  "error": f"{type(exc).__name__}: {exc}"[:200]}) + "\n")
+    except (subprocess.CalledProcessError, OSError):
+        pass
+
+
+def guard_failures(repo: Path, session: str | None = None) -> list[str]:
+    """The commands the guard could not read, in one session or in every one."""
+    try:
+        lines = _guard_failures_file(repo).read_text(encoding="utf-8").splitlines()
+    except (subprocess.CalledProcessError, OSError):
+        return []
+    out = []
+    for line in lines:
+        try:
+            entry = _as_dict(json.loads(line))
+        except ValueError:
+            continue
+        if session is None or entry.get("session") == session:
+            out.append(str(entry.get("command") or ""))
+    return out
+
+
+def guard_failures_step(repo: Path) -> "CloseStep":
+    session = os.environ.get("CLAUDE_CODE_SESSION_ID") or None
+    failed = guard_failures(repo, session) if session else []
+    return CloseStep("guard failures", False, tuple(
+        [f"{len(failed)} command(s) the guard could not read, each asked of the owner; each becomes a failing test "
+         "and a fix:"] + [f"  `{c[:160]}`" for c in failed]) if failed else ("none this session",))
+
+
+HOOKS = {"session-start": hook_session_start, "prompt": hook_prompt, "after-edit": hook_after_edit, "stop": hook_stop,
+         "guard": hook_guard}
+
+
+def hook_output(name: str, text: str) -> str:
+    """What the host reads from a hook: plain context at the start and at a request, a JSON message otherwise."""
+    if not text:
+        return ""
+    if name == "after-edit":
+        return json.dumps({"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": text}})
+    if name == "stop":
+        return json.dumps({"decision": "block", "reason": text})
+    if name == "guard":
+        return text
+    return text
+
+
+
 @dataclass(frozen=True)
 class CloseStep:
     name: str
@@ -4930,6 +6157,10 @@ def close_report(repo: Path, base: str | None = None) -> list[CloseStep]:
     steps.append(CloseStep("memory", False, tuple(f"only on this machine: {m.name}" for m in lone) or ("nothing only on this machine",)))
     steps.append(machine_step(repo))
     steps.append(delegates_step(repo))
+    session = os.environ.get("CLAUDE_CODE_SESSION_ID") or None
+    steps.append(CloseStep("handed to the owner", False,
+                           (handoff_line(handoffs(repo, session=session)) if session else "no session named by the host",)))
+    steps.append(guard_failures_step(repo))
     steps.append(lanes_step(repo, base, lanes_plan(repo)))
     if rev:
         red = red_check(repo, rev)
@@ -5607,7 +6838,8 @@ def _encoded(path: Path) -> str:
 def transcript_dirs(repo: Path, home: Path | None = None) -> list[Path]:
     """The transcript folders of a repository: its own, the assistant's worktrees under it, and every git
     worktree of it, those that exist, in that order."""
-    projects = (home or Path.home()) / ".claude/projects"
+    projects = (home / ".claude" if home else Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")) \
+        / "projects"
     own = _encoded(repo)
     found = [projects / own, *sorted(projects.glob(own + "--claude-worktrees-*"))]
     try:
@@ -5618,8 +6850,12 @@ def transcript_dirs(repo: Path, home: Path | None = None) -> list[Path]:
     return [p for i, p in enumerate(found) if p.is_dir() and p not in found[:i]]
 
 
-def delegates(repo: Path, home: Path | None = None) -> dict:
+def delegates(repo: Path, home: Path | None = None, session: str | None = None) -> dict:
     """How many subagents this repository's sessions launched, and the most that ran at once.
+
+    With `session`, the host's id for one session, only that session's are counted: the ceiling binds a
+    controller, and summing every session's agents failed one close over another session's nine (found
+    2026-12-04). Without it, every session's are counted, and the report says `"scope": "every session"`.
 
     The ceiling a controller works under is the owner's, and it used to live only in one machine's
     instruction file, where every other machine silently lacks it (`p-f6936c42e5`, admitted 2026-12-01).
@@ -5634,7 +6870,7 @@ def delegates(repo: Path, home: Path | None = None) -> dict:
     kinds: collections.Counter = collections.Counter()
     spans: list[tuple[str, str]] = []
     for folder in transcript_dirs(repo, home):
-        for meta_path in sorted(folder.glob("*/subagents/*.meta.json")):
+        for meta_path in sorted(folder.glob(f"{session or '*'}/subagents/*.meta.json")):
             try:
                 meta = json.loads(meta_path.read_text(encoding="utf-8"))
             except (OSError, ValueError):
@@ -5661,10 +6897,11 @@ def delegates(repo: Path, home: Path | None = None) -> dict:
     for _, kind in events:
         at_once += 1 if kind else -1
         most = max(most, at_once)
-    return {"launched": sum(kinds.values()), "most_at_once": most, "by_type": dict(kinds)}
+    return {"launched": sum(kinds.values()), "most_at_once": most, "by_type": dict(kinds),
+            "scope": "this session" if session else "every session"}
 
 
-def delegate_problems(repo: Path, home: Path | None = None) -> list[str]:
+def delegate_problems(repo: Path, home: Path | None = None, session: str | None = None) -> list[str]:
     """The sessions' delegates against the ceiling this repository declares, in `carrier.toml`:
 
         [delegates]
@@ -5681,11 +6918,11 @@ def delegate_problems(repo: Path, home: Path | None = None) -> list[str]:
     ceiling = int(raw) if isinstance(raw, str) and raw.strip().isdigit() else 0
     if ceiling < 1:
         return []
-    report = delegates(repo, home)
+    report = delegates(repo, home, session)
     if report["most_at_once"] <= ceiling:
         return []
-    return [f"{report['most_at_once']} delegates ran at once, over the {ceiling} this repository declares "
-            f"in carrier.toml [delegates]; {report['launched']} were launched in all"]
+    return [f"{report['most_at_once']} delegates ran at once ({report['scope']}), over the {ceiling} this "
+            f"repository declares in carrier.toml [delegates]; {report['launched']} were launched in all"]
 
 
 def _content_text(content: object) -> str:
@@ -5760,7 +6997,7 @@ def read_turns(path: Path, since: str = "", context: bool = False) -> list[tuple
                     last = part["text"].strip()
                 if part.get("type") == "tool_use" and part.get("name") == "Skill":
                     found.append(f"- {stamp} skill: {(part.get('input') or {}).get('skill')}")
-        elif kind == "user" and not record.get("isMeta") and not (
+        elif kind == "user" and not record.get("isMeta") and not _is_summary(record) and not (
                 isinstance(record.get("origin"), dict) and record["origin"].get("kind", "human") != "human"):
             result = record.get("toolUseResult")
             if isinstance(result, dict) and "answers" in result:
@@ -6697,15 +7934,20 @@ def now_write(repo: Path, values: dict[str, str], session: str | None = None) ->
 
 BRIEF_GAPS = {
     "task": "<< the task, in one line: what comes back, not how to get it >>",
+    "why": "<< what the result is for and who uses it: a delegate that knows does better than one with a bare task >>",
+    "done": "<< what done looks like, and when to stop and report instead of going on >>",
+    "hard": "<< what makes it hard: the approach that looks right and is wrong, if there is one >>",
+    "rules": "<< the rules that bind this session and must bind the delegate too: they do not carry over unless stated >>",
     "reads": "<< the files to read first, and why each one >>",
     "settled": "<< what is already settled, so it is not re-derived >>",
     "avoid": "<< what this delegate must not change: the files another lane holds >>",
     "scratch": "<< the scratch directory, outside the repository: everything written goes there >>",
     "price": "<< the estimate before launching: model, tokens, wall time >>",
-    "report": "<< what comes back, and in what form >>",
+    "report": "<< what comes back, in what form, what was verified apart from what was inferred, and where it looked when it found nothing; a large result to a file, its path returned >>",
 }
-BRIEF_ORDER = ("reads", "settled", "avoid", "scratch", "price", "report")
-BRIEF_LABELS = {"reads": "Read first", "settled": "Already settled", "avoid": "Do not touch",
+BRIEF_ORDER = ("why", "done", "reads", "settled", "hard", "avoid", "rules", "scratch", "price", "report")
+BRIEF_LABELS = {"why": "What it serves", "done": "Done when", "hard": "What makes it hard",
+                "rules": "Rules that carry over", "reads": "Read first", "settled": "Already settled", "avoid": "Do not touch",
                 "scratch": "Scratch", "price": "Price", "report": "Report back"}
 
 
@@ -7133,9 +8375,11 @@ def _parser() -> argparse.ArgumentParser:
                        description="Checks the tree against this machine's own `private-terms.txt`, which is never "
                                    "committed, and against generic patterns: addresses, home paths, forge URLs, "
                                    "currency amounts, time-zone offsets, pinned versions, chosen ids, code identifiers "
-                                   "in evidence, and a record id beside a domain noun. The one override is a "
-                                   "`privacy-allow: <reason>` marker on the line, written only when the user explicitly "
-                                   "says so; every run lists every allowance, so none is silent.")
+                                   "in evidence, and a record id beside a domain noun. The override is a "
+                                   "`privacy-allow: <reason>` marker on the line, written when the user explicitly "
+                                   "says so; an agent may answer a WARN, never a FAIL, with "
+                                   "`privacy-allow: agent: <reason>`. Every run lists every allowance, an agent's "
+                                   "marked, so none is silent.")
     p.add_argument("tree", nargs="?", default=str(OWN_BUNDLE), help="the bundle whose files are read")
     p.add_argument("--paths", nargs="+", metavar="FILE", help="read these files instead of the tree, anywhere (a repository's README, a staged file)")
     p.add_argument("--terms", metavar="FILE", help="the private terms file (default: $XDG_CONFIG_HOME or ~/.config, agent-guides/private-terms.txt)")
@@ -7241,6 +8485,22 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--top", type=int, default=3)
     p.add_argument("--cards", action="store_true", help="also print each card's Not when and Check")
     p.add_argument("--bundle", default=str(OWN_BUNDLE))
+    p = sub.add_parser("prefs", help="the owner's language preferences: show them, or set one (d-5ed7e8-3e4701)",
+                       description="conversation and questions are stored per machine, outside every repository; "
+                                   "documentation in this repository's .agents/carrier.toml. A value is a language tag "
+                                   "(en, es, pt-BR) or a language's name.")
+    p.add_argument("action", choices=["show", "set"])
+    p.add_argument("key", nargs="?", choices=sorted(PREF_KEYS))
+    p.add_argument("value", nargs="?")
+    p.add_argument("--repo", default=".")
+    p = sub.add_parser("hook", help="an automatic trigger: reads the host's event as JSON on stdin, prints what the session should hear",
+                       description="The processes that run themselves (d-5ed7e8-4cec8e): session-start states the "
+                                   "situation, prompt offers the bundle's rows for the request, after-edit runs the "
+                                   "checks on the edited file, stop runs the close's checks once. Each informs, is "
+                                   "quiet with nothing to say, and prints at most HOOK_BUDGET characters. guard "
+                                   "(PreToolUse on Bash) refuses or asks before the acts meta/blocks.md names.")
+    p.add_argument("event", choices=sorted(HOOKS))
+    p.add_argument("--repo", default=".", help="the repository (default: the working directory)")
     p = sub.add_parser("close", help="the close's deterministic checks in one command: verify, trailers, ids, decisions, docs-drift, memory, machines, "
                        "red-check (exit 1 on any)")
     p.add_argument("--repo", default=str(OWN_REPO))
@@ -7290,6 +8550,10 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--repo", default=".")
     p = sub.add_parser("brief", help="the brief a delegated agent receives, composed from this session's live state")
     p.add_argument("--task", help="the task, in one line: what comes back, not how to get it")
+    p.add_argument("--why", help="what the result is for and who uses it")
+    p.add_argument("--done", help="what done looks like, and when to stop and report")
+    p.add_argument("--hard", help="what makes the task hard: the approach that looks right and is wrong")
+    p.add_argument("--rules", help="the rules that bind this session and must bind the delegate too")
     p.add_argument("--reads", help="the files the delegate reads first, and why each one")
     p.add_argument("--settled", help="what is already settled, so the delegate does not re-derive it")
     p.add_argument("--avoid", help="what this delegate must not change")
@@ -7643,7 +8907,7 @@ def _run(args: argparse.Namespace) -> int:
             print(line)
         found = check_local_all(repos)
         for repo in repos:
-            for warning in user_deny_warnings(repo) + attribution_warnings(repo):
+            for warning in user_deny_warnings(repo) + attribution_warnings(repo) + settings_warnings(repo):
                 print(f"  ! {repo.name}: {warning}")
         for name, problems in found:
             for problem in problems:
@@ -7893,7 +9157,7 @@ def _run(args: argparse.Namespace) -> int:
             raise RefusedError(f"{log}: no session log there to write into; create it, or name the log this repository "
                                f"keeps in `.agents/{CARRIER_FILE}`'s `log` (or pass --log)")
         title = " ".join(args.parts)
-        template, added, lacking = entry_format(log, Path(args.bundle))
+        template, added, lacking = entry_format(log, release_tree(Path(args.bundle), "method/prompt-context.md"))
         minted = record_id("s", title, repo_carrier_id(repo))
         entry = new_entry(title, repo_carrier_id(repo), args.date or datetime.date.today().isoformat(), template,
                           level=entry_level(log.read_text(encoding="utf-8")) if log.is_file() else 2)
@@ -7911,7 +9175,7 @@ def _run(args: argparse.Namespace) -> int:
                   "add the ones you want, in the log's own words")
         return 0
     if args.command == "lookup":
-        tree = Path(args.bundle)
+        tree = release_tree(Path(args.bundle))
         diff = None
         if args.diff is not None:
             diff = git(tree.parent, "diff", *([args.diff] if args.diff else []))
@@ -7926,6 +9190,42 @@ def _run(args: argparse.Namespace) -> int:
                     if m := re.search(rf"\*\*{key}\.\*\* (.+)", card):
                         print(f"  {key.lower()}: {m.group(1)}")
         print("Not matched, or not sure? Read .agents/knowledge/INDEX.md, *By what you are about to do*.")
+        return 0
+    if args.command == "prefs":
+        repo = Path(args.repo)
+        if args.action == "set":
+            if not args.key or not args.value:
+                print("prefs set: name a key and a value, as `prefs set conversation en`", file=sys.stderr)
+                return 2
+            try:
+                tag = set_pref(repo, args.key, args.value)
+            except RefusedError as exc:
+                print(f"prefs: {exc}", file=sys.stderr)
+                return 1
+            print(f"saved: {args.key} = {tag} ({'this machine' if PREF_KEYS[args.key] == 'machine' else 'this repository'})")
+            return 0
+        stored, used = read_prefs(repo), effective_prefs(repo)
+        for key, where in PREF_KEYS.items():
+            note = "" if stored[key] else (" (follows conversation)" if used[key] else " (not set)")
+            print(f"{key}: {used[key] or '-'}{note}   [{'this machine' if where == 'machine' else 'this repository'}]")
+        return 0
+    if args.command == "hook":
+        try:
+            event = json.loads(sys.stdin.read() or "{}")
+        except ValueError:
+            event = {}
+        try:
+            text = HOOKS[args.event](Path(args.repo), event if isinstance(event, dict) else {})
+        except Exception as exc:
+            text = f"bundle.py hook {args.event} failed: {exc}" if args.event not in ("prompt", "guard") else ""
+            if args.event == "guard":
+                print(f"bundle.py hook guard failed: {exc}", file=sys.stderr)
+                text = json.dumps({"hookSpecificOutput": {
+                    "hookEventName": "PreToolUse", "permissionDecision": "ask",
+                    "permissionDecisionReason": f"guard: it could not run ({type(exc).__name__}); the owner decides"}})
+        out = hook_output(args.event, text)
+        if out:
+            print(out)
         return 0
     if args.command == "close":
         steps = close_report(Path(args.repo), args.base)
