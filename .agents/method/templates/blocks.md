@@ -16,7 +16,7 @@ once that enforcer has been seen to refuse.
 
 | Action | Restriction, and where it is set | Kind | Rule it stands for | Enforcer if lifted | Installs it |
 |---|---|---|---|---|---|
-| A push to the default branch | the guard hook (`bundle.py hook guard`), `.claude/settings.json` or the `ag-core` plugin | intended | <!-- the decision that made it the owner's --> | the remote's branch protection | owner |
+| A forced push to the default branch (any push, where the machine's preferences hold `push_main = "owner"`) | the guard hook (`bundle.py hook guard`), `.claude/settings.json` or the `ag-core` plugin | intended | <!-- the decision that made it the owner's --> | the remote's branch protection | owner |
 | Skipping git hooks, discarding uncommitted work, a recursive removal outside the repository | the guard hook | intended | uncommitted work and files outside version control cannot be brought back | — | — |
 | A read of a secret | deny `Read(./.env)` and the like, the user settings; the guard hook for other spellings | intended | the agent never reads a credential | the sandbox's `denyRead` (mode b) | owner |
 | An upload from the disk, a download piped to a shell | the guard hook | intended | no outbound channel for a secret | the sandbox's `allowedDomains` (mode b) | — |

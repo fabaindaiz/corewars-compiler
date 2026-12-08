@@ -1,5 +1,5 @@
 ---
-# Installed by bundle.py install-skills from the bundle's base and the LOCAL.md beside it; edit LOCAL.md, never this file; sha256 996e1e84317eae47
+# Installed by bundle.py install-skills from the bundle's base and the LOCAL.md beside it; edit LOCAL.md, never this file; sha256 6be70e66e9d630fd
 name: close
 description: Closes a working session so the next one, on another machine with no memory of this one, can continue. Use when asked to close or wrap up the session, end a phase, or leave everything ready for another agent or machine; before a push that ends a plan with no close yet, ask once whether to close first. Not for pausing with no commits, a bare commit or push, closing a device or debug session, an app or a dialog, or finishing selected items.
 allowed-tools: Bash, Read, Edit, Write, Grep
@@ -207,12 +207,12 @@ says, the worktree before its branch.
   red and green runs; never a fix taken on the delegate's word.
 - The human's own uncommitted changes go in only when the human says so, in a commit of their own,
   as left.
-- **Merging is the agent's once reviewed; the push of the main branch is the human's.** Merge into the main branch
-  once the gate passes and the review protocol has read the change, as a fast-forward, unless the repository's own
-  rule keeps merging for the human (`d-5ed7e8-2bb865`); from an isolated worktree, leave it first. Push the main
-  branch only when the human asks; where the owner's settings or the guard refuse that push to the agent, hand
-  over the one command (`git push origin main`) after the checks it depends on have printed. Other branches the
-  agent pushes itself.
+- **Merging and pushing the main branch are the agent's once reviewed.** Merge into the main branch once the gate
+  passes and the review protocol has read the change, as a fast-forward, unless the repository's own rule keeps
+  merging for the human (`d-5ed7e8-2bb865`); from an isolated worktree, leave it first. Push it, and every other
+  branch, yourself, after the checks the push depends on have printed (`d-5ed7e8-2a5a73`). A forced push is the
+  human's to approve; where the repository's own rule, the owner's settings or the machine's `push_main = "owner"`
+  keep the push for the human, hand over the one command (`git push origin main`) instead.
 - **The push is a step of its own**, one command, after the checks it depends on have printed: never chained
   to a check, a commit or an edit (`check && git push`). A host may refuse a command whole for one part of it,
   and then nothing in it lands; the same push alone goes through.

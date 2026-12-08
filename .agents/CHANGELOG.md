@@ -9,6 +9,24 @@ version it holds with `bundle.py changelog --since <its version>`.
 
 ## [Unreleased]
 
+## [0.0.43] - 2026-12-07
+
+### Changed
+
+- The agent pushes the main branch itself, after the gate, the trailers and the privacy check (`d-5ed7e8-2a5a73`):
+  the guard passes a plain push to `main`, asks before a forced one, a `--mirror`, a deletion of the remote `main` or a
+  remote's `mirror`/`push` setting (a forced matching push `+:`, `--prune`, `@` and `heads/main` read as `main`), and
+  refuses it on a machine whose preferences hold `push_main = "owner"` (`bundle.py prefs set push_main owner`, asked of the owner). The `close` and
+  `plan` skills say so.
+
+### Fixed
+
+- The guard reads a `#` as a comment only where it starts a word, as bash does (`echo a#b ; ...` hid the rest), a
+  shell's `-c` inside a flag cluster with a valued flag (`bash -co pipefail CMD`) as the program, and a glob's `*` as
+  skipping hidden entries; a backslash-escaped quote or space as text, and a shell's `--rcfile` and `--init-file`
+  values as values; `\\` before a newline as no continuation. An ANSI-C quote holding an escaped quote is asked
+  of the owner, and a line continuation is joined as bash joins it, never inside a comment or single quotes.
+
 ## [0.0.42] - 2026-12-07
 
 ### Changed

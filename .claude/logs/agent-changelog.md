@@ -5,6 +5,18 @@ other; this file is how one warns the next. Write what went wrong and what was l
 what worked. Each entry's id comes from `python3 .agents/tools/bundle.py id s "<title>"`. The format
 reference is at the end of this file: insert new entries directly below this paragraph.
 
+## 2026-12-07 · s-7d2612-a4f185 — agent-guides 0.0.42 to 0.0.43
+
+**What.** The bundle in `.agents/` moved from 0.0.42 to 0.0.43, spliced from the home onto the 0.0.42 branch (not yet merged). What a session here does differently: the agent may push `main` itself, after the gate, the trailers and the privacy check, unless this repository's own rule keeps that push for the owner (the repository's own rule wins here); the guard, where it is wired, passes a plain push to `main`, asks before a forced one, a `--mirror`, a deletion of the remote `main` or a remote's `mirror`/`push` setting, and refuses it on a machine whose preferences hold `push_main = "owner"` (`bundle.py prefs`). The guard also reads comments, escapes, ANSI-C quotes and continued lines as bash does.
+
+**Areas.** `.agents/`, `.claude/skills/`.
+
+**Architecture.** No code of this repository changed; the guard and the skills are the bundle's.
+
+**Why.** The owner asked for the agent to push `main`, as a per-machine preference with an opt-out, and for the release to be cut and carried to this machine's repositories; branch `chore/agent-guides-0.0.43`, pushed, not merged.
+
+**Measured.** `bundle.py verify`: 0.0.43 verified; `install-skills --check`: current; the gate, `make check`: exit 0.
+
 ## 2026-12-07 · s-7d2612-e0e14a — agent-guides 0.0.40 to 0.0.42
 
 **What.** The bundle in `.agents/` moved from 0.0.40 to 0.0.42 (0.0.41 included), spliced from the home with `release.py splice`; `install-skills` copied the bundle's skills, the new `prefs` among them. What a session here does differently: the guard (`bundle.py hook guard`, active only where the `ag-core` plugin is installed or the settings wire it) refuses a push to `main`, the flags that skip git hooks, discarding uncommitted work, a recursive removal outside the repository and reading or uploading secrets, and asks before a Bash write to a guard or to the settings; the owner's languages are stored with `bundle.py prefs` and stated at the session start, and this repository's documentation language is now `[language] documentation = "en"` in `carrier.toml`, as its instructions already said; the `close` skill lets the agent merge into `main` after the gate and a review unless the repository's own rule keeps merging for the owner (the repository's own rule wins here); the push of `main` stays the owner's. `proposals --prune` removed 0 proposals the home had received.

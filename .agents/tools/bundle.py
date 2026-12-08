@@ -5050,8 +5050,24 @@ _LANGUAGE_NAMES = {"en": ("english", "inglés", "ingles"), "es": ("spanish", "es
                    "de": ("german", "alemán", "aleman", "deutsch"), "it": ("italian", "italiano")}
 
 
+SWITCH_KEYS = {"push_main": ("agent", "owner")}
+
+
 def _prefs_file() -> Path:
     return _config_dir() / "preferences.toml"
+
+
+def _machine_prefs() -> dict:
+    try:
+        return tomllib.loads(_prefs_file().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def push_main_pref() -> str:
+    """Who pushes `main` on this machine: `agent` (the default) or `owner`, the opt-out (`d-5ed7e8-2a5a73`)."""
+    value = _machine_prefs().get("push_main")
+    return value if value in SWITCH_KEYS["push_main"] else SWITCH_KEYS["push_main"][0]
 
 
 def _language_tag(value: str) -> str:
@@ -5086,15 +5102,14 @@ def effective_prefs(repo: Path) -> dict[str, str | None]:
 
 def set_pref(repo: Path, key: str, value: str) -> str:
     """Store one preference where it belongs; return the tag stored."""
-    if key not in PREF_KEYS:
-        raise RefusedError(f"`{key}` is not a preference; one of {', '.join(PREF_KEYS)}")
-    tag = _language_tag(value)
-    if PREF_KEYS[key] == "machine":
+    if key not in PREF_KEYS and key not in SWITCH_KEYS:
+        raise RefusedError(f"`{key}` is not a preference; one of {', '.join([*PREF_KEYS, *SWITCH_KEYS])}")
+    if key in SWITCH_KEYS and value not in SWITCH_KEYS[key]:
+        raise RefusedError(f"`{key}` takes one of {', '.join(SWITCH_KEYS[key])}")
+    tag = value if key in SWITCH_KEYS else _language_tag(value)
+    if key in SWITCH_KEYS or PREF_KEYS[key] == "machine":
         path = _prefs_file()
-        try:
-            current = tomllib.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            current = {}
+        current = _machine_prefs()
         current[key] = tag
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("# The owner's preferences on this machine, written by `bundle.py prefs set`.\n"
@@ -5342,12 +5357,29 @@ def _guard_fetches(body: str) -> bool:
 
 def _guard_tokens(text: str) -> list[str]:
     """Shell words and operators; an unquoted newline separates commands. A text shlex cannot read is split plainly."""
-    out, quote = [], ""
-    for ch in text:
+    out, quote, comment, escaped, starts, dollars = [], "", False, False, True, 0
+    for i, ch in enumerate(text):
+        if comment:
+            if ch != "\n":
+                continue
+            comment = False
+        elif escaped:
+            escaped, starts, dollars = False, False, 0
+            out.append(ch)
+            continue
+        elif ch == "\\" and quote != "'":
+            escaped, dollars = True, 0
+            out.append(ch)
+            continue
+        elif not quote and ch == "#" and starts:
+            comment = True
+            continue
+        starts = not quote and ch in " \t\n;&|()"
         if quote:
-            quote = "" if ch == quote else quote
+            quote = "" if ch == quote[-1] else quote
         elif ch in "'\"":
-            quote = ch
+            quote = "$'" if ch == "'" and dollars % 2 else ch
+        dollars = dollars + 1 if ch == "$" and not quote else 0
         if quote and ch in "()":
             out.append(_QUOTED_PAREN[ch])
             continue
@@ -5356,6 +5388,7 @@ def _guard_tokens(text: str) -> list[str]:
     try:
         lexer = shlex.shlex(flat, posix=True, punctuation_chars=True)
         lexer.whitespace_split = True
+        lexer.commenters = ""
         tokens = [part for token in lexer for part in _guard_split_punctuation(token)]
         return [t if t in _QUOTED_PAREN.values() else t.translate(_UNQUOTE_PAREN) for t in tokens]
     except ValueError:
@@ -5516,7 +5549,14 @@ def _guard_git(args: list[str], cwd: Path, raw: str) -> list[tuple[str, str]]:
                         found.append(("deny", "`git commit -n` skips the git hooks; fix what the hook found instead"))
                     if letter in "mFcCtSu":
                         break
-    elif sub == "push":
+    remote = re.compile(r"remote\.[^.]+\.(mirror|push)\b", re.I)
+    reads = any(w.startswith("--get") or w in ("--list", "-l") for w in rest)
+    if (sub == "push" and any(remote.match(c) for c in configs)
+            or sub == "config" and not reads and any(remote.match(w) for w in rest)
+            or sub == "remote" and rest[:1] == ["add"] and any(w.startswith("--mirror") for w in rest)):
+        found.append(("ask", "a remote's `mirror` or `push` setting decides what a push sends, a forced one or a "
+                             "mirror included: the owner decides (`d-5ed7e8-2a5a73`)"))
+    if sub == "push":
         found += _guard_push(rest, cwd)
     elif sub == "config":
         keys = [w for w in rest if w.lower() == "core.hookspath"]
@@ -5542,21 +5582,34 @@ def _guard_push(rest: list[str], cwd: Path) -> list[tuple[str, str]]:
         i += 1
     flags = [w for w in words if w.startswith("-")]
     positional = [w for w in words if not w.startswith("-")]
-    owner = ("deny", "a push to `main` is the owner's (`d-5ed7e8-0ccf86`): hand the owner `git push origin main` "
-                     "after the gate, the trailers and `privacy --commits` have printed")
-    if any(_guard_opt([f], o) for f in flags for o in ("--all", "--mirror", "--branches")):
-        return [owner]
+    shorts = "".join(f[1:] for f in flags if not f.startswith("--"))
+    forced = "f" in shorts or any(_guard_opt([f], o) for f in flags for o in ("--force", "--force-with-lease"))
+    forced = forced or "d" in shorts or any(_guard_opt([f], o) for f in flags for o in ("--delete", "--prune"))
+    mirror = any(_guard_opt([f], "--mirror") for f in flags)
+    forced = forced or mirror
     named_remote = _guard_opt(rest, "--repo")
     specs = positional if named_remote else positional[1:]
-    if not specs:
-        return [owner] if _guard_branch(cwd) in GUARD_PROTECTED else []
+    main = mirror or any(_guard_opt([f], o) for f in flags for o in ("--all", "--branches"))
+    main = main or (not specs and "--tags" not in flags and _guard_branch(cwd) in GUARD_PROTECTED)
     for spec in specs:
+        if spec.lstrip("+") == ":":
+            forced, main = forced or spec.startswith("+"), True
+            continue
+        forced = forced or spec.startswith(("+", ":"))
         spec = spec.lstrip("+")
         dst = spec.split(":", 1)[1] if ":" in spec else spec
-        if dst == "HEAD" or (not dst and ":" not in spec):
+        if dst in ("HEAD", "@") or (not dst and ":" not in spec):
             dst = _guard_branch(cwd)
-        if any(fnmatch.fnmatchcase(p, dst) for b in GUARD_PROTECTED for p in (b, f"refs/heads/{b}")):
-            return [owner]
+        dst = dst.removeprefix("refs/").removeprefix("heads/")
+        main = main or any(fnmatch.fnmatchcase(b, dst) or fnmatch.fnmatchcase(f"heads/{b}", dst) for b in GUARD_PROTECTED)
+    if not main:
+        return []
+    if push_main_pref() == "owner":
+        return [("deny", "a push to `main` is the owner's on this machine (`push_main = \"owner\"`, "
+                         "`d-5ed7e8-2a5a73`): hand the owner `git push origin main` after the gate, the trailers and "
+                         "`privacy --commits` have printed")]
+    if forced:
+        return [("ask", "a forced push to `main` rewrites what others have: the owner decides (`d-5ed7e8-2a5a73`)")]
     return []
 
 
@@ -5627,6 +5680,36 @@ def _guard_names_secret(name: str, args: list[str]) -> bool:
     return False
 
 
+def _guard_inline_program(name: str, args: list[str]) -> str | None:
+    """The program a shell or an interpreter is given on its command line (`-c`, `-e`, `--eval`), or None. A flag
+    cluster is read letter by letter as the program reads it: a shell's `-co pipefail CMD` and `-eoc pipefail CMD`
+    take `pipefail` as the option's value and CMD as the program (the review of 0.0.42's last fixes)."""
+    if name in _SHELLS:
+        given, skip = False, 0
+        for word in args:
+            if skip:
+                skip -= 1
+                continue
+            if word == "--":
+                continue
+            if word in ("--rcfile", "--init-file"):
+                skip = 1
+                continue
+            if re.fullmatch(r"[-+][A-Za-z]+", word):
+                given = given or (word[0] == "-" and "c" in word[1:])
+                skip = sum(ch in "oO" for ch in word[1:])
+                continue
+            if word.startswith("--"):
+                continue
+            return word if given else None
+        return None
+    inline = {"perl": "eE", "node": "ep", "php": "r", "ruby": "e"}.get(name, "c" if _INTERPRETERS.match(name) else "")
+    for i, word in enumerate(args[:-1]):
+        if word in ("--eval", "--print") or (re.fullmatch(r"-[A-Za-z]+", word) and word[-1] in inline):
+            return args[i + 1]
+    return None
+
+
 def _guard_reads_program(name: str, args: list[str]) -> bool:
     """Whether a shell or an interpreter takes its program from standard input, rather than from a script or flag."""
     if not (name in _SHELLS or _INTERPRETERS.match(name)):
@@ -5638,7 +5721,9 @@ def _guard_reads_program(name: str, args: list[str]) -> bool:
         if skip:
             skip = False
             continue
-        if valued and re.fullmatch(r"[-+][A-Za-z]+", word) and word[-1] in valued:
+        if valued and re.fullmatch(r"[-+][A-Za-z]+", word) and any(ch in valued for ch in word[1:]):
+            if any(ch in inline for ch in word[1:]):
+                return False
             skip = True
             continue
         if word == "-":
@@ -5672,8 +5757,9 @@ def _guard_simple(words: list[str], cwd: Path, repo: Path, raw: str,
                        "then run it")
     if _guard_names_secret(name, args):
         found.append(secret)
-    inline_at = next((i + 1 for i, w in enumerate(args[:-1]) if w in ("-c", "-e", "--eval")), None)
-    inline = args[inline_at] if inline_at is not None else None
+    if "prefs" in args and "push_main" in args[args.index("prefs"):]:
+        found.append(("ask", "who pushes `main` on this machine is the owner's to set (`d-5ed7e8-2a5a73`)"))
+    inline = _guard_inline_program(name, args)
     if name in ("eval", "source", "."):
         if any(GUARD_FETCH in w for w in args):
             found.append(fetched)
@@ -5722,7 +5808,8 @@ def _guard_rm(args: list[str], cwd: Path, repo: Path, local: dict[str, str] | No
     expanded: list[str] = []
     for target in targets:
         word = _guard_expand(target, local)
-        matches = sorted(glob.glob(str(cwd / word), include_hidden=True)) if word and re.search(r"[*?\[]", word) else []
+        pattern = word if word and Path(word).is_absolute() else str(Path(glob.escape(str(cwd))) / (word or ""))
+        matches = sorted(glob.glob(pattern)) if word and re.search(r"[*?\[]", word) else []
         expanded += matches or [target]
     for target in expanded:
         path = _guard_path(target, cwd, local)
@@ -5792,6 +5879,9 @@ def _guard_write(paths: list[str], cwd: Path, repo: Path, local: dict[str, str] 
     root = Path(os.path.realpath(repo))
     for word in paths:
         path = _guard_path(word, cwd, local)
+        if path is not None and path == Path(os.path.realpath(_prefs_file())):
+            return [("ask", f"`{path}` holds who pushes `main` on this machine (`d-5ed7e8-2a5a73`): a change to it is "
+                            "the owner's to approve")]
         if path is not None and path in _guard_user_settings():
             return [("ask", f"`{path}` is the host's user settings, where every guard can be turned off "
                             "(`d-5ed7e8-c343b6`): a change to it is the owner's to approve")]
@@ -5802,6 +5892,42 @@ def _guard_write(paths: list[str], cwd: Path, repo: Path, local: dict[str, str] 
             return [("ask", f"`{rel}` is or holds a guard (`d-5ed7e8-c343b6`): a change to it is the owner's to "
                             "approve")]
     return []
+
+
+_ANSI_ESCAPED_QUOTE = re.compile(r"\$'(?:[^'\\]|\\.)*\\'", re.S)
+
+
+def _guard_join(text: str) -> str:
+    """Line continuations joined where bash joins them, read over the whole text with one quote state: a backslash
+    before a newline joins outside quotes and in double quotes, never in single quotes, `$'...'` or a comment."""
+    out, quote, comment, starts, dollars, i = [], "", False, True, 0, 0
+    while i < len(text):
+        ch = text[i]
+        if comment:
+            comment = ch != "\n"
+            starts = not comment
+            out.append(ch)
+            i += 1
+            continue
+        if ch == "\\" and quote != "'":
+            if i + 1 < len(text) and text[i + 1] == "\n" and quote != "$'":
+                i += 2
+                continue
+            out.append(text[i:i + 2])
+            i += 2
+            starts, dollars = False, 0
+            continue
+        if not quote and ch == "#" and starts:
+            comment = True
+        elif quote:
+            quote = "" if ch == quote[-1] else quote
+        elif ch in "'\"":
+            quote = "$'" if ch == "'" and dollars % 2 else ch
+        starts = not quote and ch in " \t\n;&|()"
+        dollars = dollars + 1 if ch == "$" and not quote else 0
+        out.append(ch)
+        i += 1
+    return "".join(out)
 
 
 def guard_findings(text: str, cwd: Path, repo: Path) -> list[tuple[str, str]]:
@@ -5816,7 +5942,10 @@ def guard_findings(text: str, cwd: Path, repo: Path) -> list[tuple[str, str]]:
             found += guard_findings(body, cwd, repo)
         elif SECRET_TEXT.search(body) and _INTERPRETERS.match(owner):
             found.append(("deny", "a secret is never read by the agent (`d-5ed7e8-ed03e4`); ask the owner for what it holds"))
-    text, inner = _guard_substitutions(re.sub(r"\\\n", "", text))
+    if _ANSI_ESCAPED_QUOTE.search(text):
+        found.append(("ask", "an ANSI-C quote (`$'...'`) holding an escaped quote: the guard cannot tell where bash ends "
+                             "it, so the owner decides"))
+    text, inner = _guard_substitutions(_guard_join(text))
     for body in inner:
         found += guard_findings(body, cwd, repo)
     local: dict[str, str] = {}
@@ -8490,7 +8619,7 @@ def _parser() -> argparse.ArgumentParser:
                                    "documentation in this repository's .agents/carrier.toml. A value is a language tag "
                                    "(en, es, pt-BR) or a language's name.")
     p.add_argument("action", choices=["show", "set"])
-    p.add_argument("key", nargs="?", choices=sorted(PREF_KEYS))
+    p.add_argument("key", nargs="?", choices=sorted([*PREF_KEYS, *SWITCH_KEYS]))
     p.add_argument("value", nargs="?")
     p.add_argument("--repo", default=".")
     p = sub.add_parser("hook", help="an automatic trigger: reads the host's event as JSON on stdin, prints what the session should hear",
@@ -9202,12 +9331,13 @@ def _run(args: argparse.Namespace) -> int:
             except RefusedError as exc:
                 print(f"prefs: {exc}", file=sys.stderr)
                 return 1
-            print(f"saved: {args.key} = {tag} ({'this machine' if PREF_KEYS[args.key] == 'machine' else 'this repository'})")
+            print(f"saved: {args.key} = {tag} ({'this repository' if PREF_KEYS.get(args.key) == 'repository' else 'this machine'})")
             return 0
         stored, used = read_prefs(repo), effective_prefs(repo)
         for key, where in PREF_KEYS.items():
             note = "" if stored[key] else (" (follows conversation)" if used[key] else " (not set)")
             print(f"{key}: {used[key] or '-'}{note}   [{'this machine' if where == 'machine' else 'this repository'}]")
+        print(f"push_main: {push_main_pref()}{'' if 'push_main' in _machine_prefs() else ' (the default)'}   [this machine]")
         return 0
     if args.command == "hook":
         try:

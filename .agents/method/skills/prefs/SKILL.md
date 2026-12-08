@@ -37,3 +37,7 @@ repository's rule, since the documents are the repository's; for **conversation*
 preference, since they are the person's and the newest word they gave (`d-5ed7e8-98b4ee`). Say so when they
 differ, and change neither. Where the repository states its documentation's language and `carrier.toml` has no
 `[language]`, write it there (`prefs set documentation`) rather than asking.
+
+One more key, not a language: `push_main`, who pushes the main branch on this machine. `agent` (the default) or
+`owner`, the opt-out, under which the guard refuses the agent's push of `main` (`d-5ed7e8-2a5a73`). Only the owner
+changes it: the guard asks before the agent sets it, so set it only when the owner states the change.

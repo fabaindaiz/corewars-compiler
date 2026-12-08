@@ -34,7 +34,7 @@ opens a priced spike with its own row. Everything else goes to the user.
 ## 3. Declare the gates, in *The owner's*
 
 A gate is a decision the run may not take: a design rule, a contrast, a figure in the frame, a merge no review has
-read, a push of the main branch, a release, a real device, a production system, anything not reversible in ten minutes. Each one names the
+read, a forced push, a release, a real device, a production system, anything not reversible in ten minutes. Each one names the
 tasks that wait on it.
 
 **A gate discovered by walking into it was not declared, and the run has already guessed.**
