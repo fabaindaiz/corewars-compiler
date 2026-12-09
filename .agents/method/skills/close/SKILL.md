@@ -86,7 +86,9 @@ Walk the list:
 
 Start it with `python3 .agents/tools/bundle.py new entry "<title>" --write`: a skeleton above the
 newest entry, with its minted id and every field of the log's own format (the method's when the log
-states none). Replace each comment, and beyond the format:
+states none). Where the carrier file says `log_store = "machine"`, the entry goes to this machine's store,
+outside the repository, and is never committed; the repository's old log stays, read as history. Replace
+each comment, and beyond the format:
 - **Review:** who reviewed, isolated or not, findings by severity, what was deferred.
 - **Findings:** every review finding and every observation the human made this session, as a table the close reads;
   a row with no destination fails `bundle.py close` (step `findings`, p-2787bdee2a). The destination is one of
@@ -164,9 +166,11 @@ erase with `usage forget`, change with `usage set`. Declining changes nothing el
 `python3 .agents/tools/bundle.py memory-diff` lists the assistant's local memories for this
 repository, and which of them the repository holds nowhere. Compare those, and any scratch file, with
 the repository. Anything another machine would need goes into the document that owns it; what must stay here (a
-worktree, a branch not pushed, a gate to re-run) is listed as waiting on this machine in the register, where the
-repository keeps one: `bundle.py machine --write --waits "<what waits, naming no carrier and no path>"` (once per
-machine before it, `machine --mint`). `bundle.py close` says when this machine's row is behind.
+worktree, a branch not pushed, a gate to re-run) is listed as waiting on this machine in the register, only where
+`meta/tracking/machines.md` already exists: `bundle.py machine --write --waits "<what waits, naming no carrier and no
+path>"` (once per machine before it, `machine --mint`). Where it does not, the command refuses and the close does not
+call it: the item goes in the hand-off, and whether to keep a register, which lists every carrier id the machine holds,
+is the owner's. `bundle.py close` says when this machine's row is behind.
 
 **A rule that lives only in one machine's memory or user-level file** (the assistant's global
 instructions) is silently reverted on every other machine, and loses to the host's defaults even on
@@ -188,7 +192,9 @@ pause as at a close; the owner may ask for it at any other time.
 
 The roadmap: where we are, the states of the items touched, pending items, and **to continue**: the
 setup another machine needs (what is not in the repository, such as local configuration, devices,
-sibling repositories) and the first concrete step.
+sibling repositories) and the first concrete step. Where the session log lives on this machine
+(`log_store = "machine"`), the hand-off also carries the last entry's id, date and title, what was left
+undone and what waits on the owner: another machine reads the last entry only there.
 
 ## 8. Ledgers travel
 
@@ -221,7 +227,8 @@ is a gate the owner holds*; `d-5ed7e8-066a00`).
 - `python3 .agents/tools/bundle.py close --base <the session's base>` runs every check of this close that needs
   no judgement (verify, trailers, record ids, decisions, findings, docs-drift, local memory) in one command, and fails on
   any; it passes before the commit.
-- The repository's gate, chained to the commit (`<gate> && git commit …`), split by dependency. The
+- The repository's full gate, since a close is an integration point (`prompt-context.md` §21.3), chained to the
+  commit (`<gate> && git commit …`) or run by the pre-commit hook, never both, split by dependency. The
   commit runs on the gate's own exit status: never through a filter (`<gate> | tail`), or only under
   `set -o pipefail`.
 - A delegate's change to a check (a filter on its output, a red run skipped, an exemption, a baseline

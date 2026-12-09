@@ -56,3 +56,18 @@ which it is not.
 Restates, in its own words, accessibility rules several repositories wrote for themselves and ideas from
 WCAG 2.2, the ARIA authoring practices and platform accessibility guidance; no third-party text is
 reproduced.
+
+## Sources
+
+Researched 2026-12-09 (`meta/reviews/2026-12-09-topic-sources-design.md`, `-practice.md` in the home);
+each rule is sourced, a carriers' practice, or marked to verify.
+
+- W3C, *Web Content Accessibility Guidelines 2.2*, success criteria *Info and Relationships*,
+  *Three Flashes or Below Threshold*, *Focus Visible*, *Focus Not Obscured (Minimum)*, *Pointer Gestures*, *Label in
+  Name*, *Dragging Movements*, *Target Size (Minimum)*, *Name, Role, Value*, *Status Messages*. **Sourced:** names,
+  targets, focus, gestures, status announcements, flashing, structure.
+- W3C, *WAI-ARIA Authoring Practices*, *Dialog (Modal) Pattern*. **Sourced:** the modal dialog.
+- To verify before relying on: *Non-text Content* for images; each platform's minimum target size; its reduce-motion
+  setting.
+- **Carriers' practice, no source found:** a group read as one stop, a disabled control showing its reason, a
+  simulated walk labelled as such.

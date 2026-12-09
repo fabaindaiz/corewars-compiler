@@ -58,3 +58,15 @@ pushes the layout. Each rule below turns a judgement into a value read from one 
 
 Restates, in its own words, the visual rules several repositories wrote for themselves and ideas from
 public platform design guidelines and WCAG 2.2; no third-party text is reproduced.
+
+## Sources
+
+Researched 2026-12-09 (`meta/reviews/2026-12-09-topic-sources-design.md`, `-practice.md` in the home);
+each rule is sourced, a carriers' practice, or marked to verify.
+
+- W3C, *Web Content Accessibility Guidelines 2.2*, success criteria *Use of Color*, *Contrast (Minimum)*, *Non-text
+  Contrast*. **Sourced:** colour never the only cue, computed contrast, inactive controls exempt.
+- To verify before relying on: *Reflow* for a value kept beside its label; Material 3 colour roles, elevation,
+  buttons and type scale.
+- **Carriers' practice, no source found:** one hue per meaning, meanings in tokens, surfaces in levels, nothing
+  jumps, a value never wrapping under its label, one or two prominent actions, one type scale.

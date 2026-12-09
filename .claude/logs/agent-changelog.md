@@ -5,6 +5,20 @@ other; this file is how one warns the next. Write what went wrong and what was l
 what worked. Each entry's id comes from `python3 .agents/tools/bundle.py id s "<title>"`. The format
 reference is at the end of this file: insert new entries directly below this paragraph.
 
+## 2026-12-09 · s-7d2612-ac52cb — agent-guides 0.0.44 to 0.0.45
+
+**What.** The bundle in `.agents/` moved from 0.0.44 to 0.0.45, spliced from the home on a branch. It brings: hooks never stop a session, the guard explains its asks in the owner's language, activation attempts every change (this repository may refuse any), an optional `log_store`, and the gate in two tiers. `install-skills` refreshed the installed bundle skills and added `activate` and `design`. The activation (the triage of these changes against this repository) is offered at the next session.
+
+**Areas.** `.agents/`, `.claude/skills/`, this log.
+
+**Why.** The home cut 0.0.45 and the owner asked for it to be carried.
+
+**What went wrong.** Nothing broke. `verify` still warns on the two older-release rules in `AGENTS.md` (§Committing, "nothing is committed unless the user asks", and the structural-change line); they were not rewritten.
+
+**What was left undone.** Those two rules, to be rewritten with the owner's word in a session here; the gate (`make check`) was not run, the next session runs it.
+
+**Measured.** `bundle.py verify`: 0.0.45 verified, three warnings (the two rules above; `.claude/settings.json` repeats the user-level `attribution`); `proposals --prune`: 0 pruned.
+
 ## 2026-12-08 · s-7d2612-5cef9c — agent-guides 0.0.44
 
 **What.** The bundle in `.agents/` moved from 0.0.43 to 0.0.44, spliced from the home's tag onto the 0.0.43 branch (itself stacked on 0.0.42), so this carry brings 0.0.42 to 0.0.44 into `main` at once; `install-skills` refreshed the eight installed skills the release changed. `.claude/settings.json` gains the `attribution` setting (empty `commit` and `pr`, `sessionUrl: false`), which `check-local` found missing. What a session here does differently: the next session offers to activate 0.0.44 (`bundle.py activate`, the new `activate` skill), which installs the new skills (`activate`, `design`) and wires the bundle's hooks beside this repository's own; meanwhile the machine's `ag-core` plugin runs them. `verify` and `check-local` now warn of rules kept from an older release; `bundle.py secret` handles secrets without printing them; the delegate ceiling is enforced at launch. `proposals --prune` removed 0 proposals.

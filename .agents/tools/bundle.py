@@ -100,6 +100,10 @@ if sys.version_info < (3, 11):
     if "research-hook" in sys.argv[1:]:
         sys.stderr.write(f"researcher: refused, the hook cannot decide ({_old})\n")
         raise SystemExit(2)
+    if sys.argv[1:2] == ["hook"] and sys.argv[2:3] != ["guard"]:
+        import json
+        print(json.dumps({"systemMessage": f"bundle.py hook {' '.join(sys.argv[2:3])} did not run: {_old}"}))
+        raise SystemExit(0)
     sys.exit(_old)
 
 import argparse
@@ -2135,7 +2139,7 @@ CARRIER_FILE = "carrier.toml"
 CARRIER_TABLES = ("skills", "red_check", "delegates", "language", "hooks")
 CARRIER_KEYS = ("carrier", "adopted", "upstream", "log", "skills", "surfaces", "harvested_through", "harvested_gaps",
                "adapted", "declined", "visibility", "private_folder", "lineage", "activated", "red_check", "delegates", "thin",
-               "language", "hooks")
+               "language", "hooks", "log_store")
 VISIBILITIES = ("public", "private")
 THIN_FILES = ("README.md", "SHA256SUMS", "tools/bundle.py", "proposals/README.md", "proposals/RECEIVED.md",
               "incoming/README.md")
@@ -3164,6 +3168,9 @@ def verify_problems(tree: Path, privacy: PrivacyReport | None = None, release: b
         problems += [f"{CARRIER_FILE}: `{k}` must be a list of strings" for k in ("adapted", "declined", "harvested_gaps")
                      if k in carrier and not isinstance(carrier[k], list)]
         problems += harvest_gap_problems(carrier.get("harvested_gaps"), carrier.get("harvested_through"))
+        if LOG_STORE_FIELD in carrier and carrier[LOG_STORE_FIELD] != LOG_STORE_MACHINE:
+            problems.append(f"{CARRIER_FILE}: `{LOG_STORE_FIELD} = {carrier[LOG_STORE_FIELD]!r}`; the one value is "
+                            f"`\"{LOG_STORE_MACHINE}\"`, or leave the field out to keep the session log in the repository")
         if not str(carrier.get("upstream") or "").strip() and not (tree.parent / "sources/bundle").is_dir():
             problems.append(f"{CARRIER_FILE}: `upstream` is empty, which marks the home repository; set it to the id of "
                             "the repository this one takes releases from (the release names it as `home` in README.md)")
@@ -3450,10 +3457,19 @@ def attribution_warnings(repo: Path) -> list[str]:
 
 STALE_RULES = (
     (re.compile(r"nothing is committed unless|commit only when|commits? (?:only )?when the user asks|"
-                r"commitea(?:r)? solo cuando|solo cuando (?:el usuario|el dueño) lo pida", re.IGNORECASE),
+                r"commitea(?:r)? solo cuando|solo cuando (?:el usuario|el dueño) lo pida|"
+                r"\bno (?:hagas|hacer|haga|hagan) (?:un |ningún |ningun |el )?commits?\b[^.\n]{0,40}\bsin\b|"
+                r"\bno commite(?:es|ar|e|en)\b[^.\n]{0,40}\bsin\b|"
+                r"\b(?:solo|sólo|únicamente) (?:haz |hacer |hagas )?(?:commits?|commite(?:a|ar|as))\b[^.\n]{0,40}"
+                r"\bcuando\b[^.\n]{0,40}\b(?:pida|diga|indique|solicite|autorice)|"
+                r"\b(?:pregunta|preguntar|pide permiso|pedir permiso|consulta) antes de (?:hacer (?:un |el |cada |cualquier )?)?"
+                r"(?:commits?|commitear)\b", re.IGNORECASE),
      "commits wait for the owner's word; the bundle commits on a branch without asking"),
     (re.compile(r"(?:merge|push)\b[^.\n]{0,60}\bonly when (?:the (?:user|owner) asks|asked)|"
-                r"(?:merge|push)\b[^.\n]{0,60}solo cuando (?:el usuario|el dueño) lo pida", re.IGNORECASE),
+                r"(?:merge|push)\b[^.\n]{0,60}solo cuando (?:el usuario|el dueño) lo pida|"
+                r"\bno (?:hagas|hacer|haga|hagan) (?:un |ningún |ningun |el )?(?:push|merge)\b(?![^.\n]{0,20}(?:--force|-f\b|forzad))|"
+                r"\b(?:pregunta|preguntar|pide permiso|pedir permiso|consulta) antes de (?:hacer (?:un |el |cada |cualquier )?)?"
+                r"(?:push|merge|pushear|mergear)\b", re.IGNORECASE),
      "the merge or the push of main waits for the owner's word; the bundle merges after the gate and a review, and "
      "pushes (`push_main = \"owner\"` keeps the push per machine)"),
     (re.compile(r"only (?:through|by|via) [`']?prompt-update\.md|solo (?:con|por|mediante) [`']?prompt-update\.md",
@@ -3486,8 +3502,8 @@ def carrier_prune(repo: Path, today: datetime.date | None = None) -> list[PruneC
     declined decisions no other tracked file cites, and records over `RECORD_BUDGET_LINES`."""
     today = today or datetime.date.today()
     cutoff = (today - datetime.timedelta(days=DONE_AGE_DAYS)).isoformat()
-    log = carrier_log(repo) if (repo / ".agents" / CARRIER_FILE).is_file() else None
-    files = [repo / rel for rel in CARRIER_RECORDS] + ([log] if log else [])
+    logs = carrier_logs(repo) if (repo / ".agents" / CARRIER_FILE).is_file() else []
+    files = [repo / rel for rel in CARRIER_RECORDS] + logs
     found: list[PruneCandidate] = []
     roadmap = repo / "docs/roadmap.md"
     if roadmap.is_file():
@@ -3513,7 +3529,7 @@ def carrier_prune(repo: Path, today: datetime.date | None = None) -> list[PruneC
                                             f"{cells[1].split(' ')[0]}, and no other file cites it"))
     for path in files:
         if path.is_file() and (lines := path.read_text(encoding="utf-8", errors="replace").count("\n")) > RECORD_BUDGET_LINES:
-            rel = path.relative_to(repo).as_posix()
+            rel = path.relative_to(repo).as_posix() if path.is_relative_to(repo) else str(path)
             found.append(PruneCandidate("record-over-budget", rel, rel, f"{lines} lines, over the budget of {RECORD_BUDGET_LINES}"))
     return found
 
@@ -3574,6 +3590,24 @@ def main_protection(repo: Path, branch: str = "main") -> str:
         w for w, on in (("a forced push", force), ("a deletion", delete)) if on is not False)
 
 
+_NARROWS = re.compile(rf"\b(?:supersedes|supersedes in part|narrows|narrowing|narrowed)\s+`?({_DECISION_ID})", re.IGNORECASE)
+
+
+def _replaced_decisions(lines: list[str]) -> set[str]:
+    """The ids of decision rows that are history: superseded, deprecated or declined by their Status, superseded in
+    part by their own Why, or superseded or narrowed by another row of the same log."""
+    out: set[str] = set()
+    for line in lines:
+        cells = table_cells(line) if line.lstrip().startswith("|") else []
+        if len(cells) < 2 or not re.fullmatch(_DECISION_ID, cells[0]):
+            continue
+        status = re.sub(r"[`*]", "", cells[1]).strip().lower()
+        if status.startswith(("superseded", "deprecated", "declined")) or "superseded in part" in line.lower():
+            out.add(cells[0])
+        out.update(i for i in _NARROWS.findall(" ".join(cells[2:])) if i != cells[0])
+    return out
+
+
 def stale_rule_warnings(repo: Path) -> list[str]:
     """Lines of the repository's instruction files and decision log that keep a rule from an older release, each
     with what the bundle says now; a line holding `stale-allow:` is a rule kept on purpose."""
@@ -3584,9 +3618,14 @@ def stale_rule_warnings(repo: Path) -> list[str]:
             lines = path.read_text(encoding="utf-8").splitlines()
         except OSError:
             continue
+        replaced = _replaced_decisions(lines)
         for number, line in enumerate(lines, 1):
             if "stale-allow:" in line:
                 continue
+            cells = table_cells(line) if line.lstrip().startswith("|") else []
+            if cells and re.fullmatch(_DECISION_ID, cells[0]) and cells[0] in replaced:
+                continue
+            line = re.sub(r"\(removed:[^)]*\)", "", line)
             for pattern, now in STALE_RULES:
                 if pattern.search(line):
                     rel = path.relative_to(repo).as_posix()
@@ -5011,14 +5050,18 @@ def _machine_text_problems(text: str, name: str) -> list[str]:
 
 
 def machine_write(path: Path, waits: str | None, today: str | None = None) -> str:
-    """Writes or replaces this machine's row; `waits` None keeps the row's last words."""
+    """Writes or replaces this machine's row in a register that already exists; `waits` None keeps the row's last words.
+
+    Never creates the register (`p-efe051e0a5`): written into a carrier that keeps none, it made a new top-level folder
+    and listed every carrier id the machine holds. Whether a repository keeps one is the owner's to decide."""
     own = machine_id()
     if not own:
         raise RefusedError("this machine has no id: run `bundle.py machine --mint` once")
-    text = path.read_text(encoding="utf-8") if path.is_file() else (
-        "# Machines\n\nWritten by `bundle.py machine --write`, one row per machine, by random id only: which carriers "
-        "it holds and at which version, and what waits there. Which id is which machine lives only on that machine.\n\n"
-        f"{MACHINE_HEADER}\n|---|---|---|---|\n")
+    if not path.is_file():
+        raise RefusedError(f"no register at {path}: this repository keeps none, so nothing was written. A register "
+                           "lists the ids of every carrier this machine holds; whether to keep one here is the owner's "
+                           f"to decide, and the owner creates it (a title, then `{MACHINE_HEADER}` and its separator)")
+    text = path.read_text(encoding="utf-8")
     lines = text.splitlines()
     old = next((i for i, line in enumerate(lines) if line.startswith("|") and split_row(line)[:1] == [own]), None)
     if waits is None:
@@ -5037,7 +5080,6 @@ def machine_write(path: Path, waits: str | None, today: str | None = None) -> st
     problems = _machine_text_problems(new, path.name)
     if problems:
         raise RefusedError("not written, the row would fail the register's check: " + "; ".join(problems))
-    path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(new, encoding="utf-8")
     return row
 
@@ -5134,7 +5176,8 @@ def delegates_step(repo: Path) -> "CloseStep":
 def machine_step(repo: Path) -> "CloseStep":
     path = repo / MACHINE_REGISTER
     if not path.is_file():
-        return CloseStep("machines", False, (f"no {MACHINE_REGISTER}",))
+        return CloseStep("machines", False, (f"no {MACHINE_REGISTER}: this repository keeps no register, so "
+                                             "`machine --write` is not called here",))
     problems = machine_problems(path)
     if problems:
         return CloseStep("machines", True, tuple(problems))
@@ -5630,7 +5673,11 @@ def activate(repo: Path, done: bool = False) -> tuple[list[str], int]:
         elif not hooks_path:
             git(repo, "config", "core.hooksPath", ".githooks")
             out.append("  + git config core.hooksPath .githooks")
-    out += [f"  + .claude/settings.json: {event}" for event in wire_hooks(repo)]
+    wiring: list[str] = []
+    wire_hooks(repo, wiring)
+    out += [f"  {'+' if line.endswith(': written') or ': refreshed' in line else '.'} .claude/settings.json: {line}"
+            for line in wiring]
+    out += log_store_offer(carrier)
     plugin = _plugin_version()
     if thin and plugin is not None and plugin and semver_key(plugin) < semver_key(held):
         out.append(f"  ! the core plugin is at {plugin}, this repository at {held}: the owner runs "
@@ -5682,26 +5729,58 @@ GUARD_SPARE_RUN = (' || python3 "${XDG_CACHE_HOME:-$HOME/.cache}/agent-guides/gu
 WIRED_TOOL = '"$CLAUDE_PROJECT_DIR/.agents/tools/bundle.py"'
 
 
-def bundle_hooks(tool: str) -> dict:
+HOOK_LIMITS: dict[str, tuple[int | None, str]] = {
+    "session-start": (60, "about 2 s under load; a hang guard. On expiry the session starts without its situation"),
+    "prompt": (60, "about 1.5 s under load; a hang guard. On expiry the request goes on without the bundle's rows"),
+    "guard": (60, "about 2 s under load, and its own budget, GUARD_BUDGET, asks before this limit; on expiry the host "
+                  "would run the command unguarded, so the guard answers first"),
+    "question": (60, "about 1 s under load; a hang guard. On expiry the question is shown unchecked"),
+    "delegate": (60, "about 1 s under load; a hang guard. On expiry the launch passes uncounted"),
+    "redact": (60, "about 1 s under load; on expiry the host shows the output unredacted, so never short"),
+    "after-edit": (None, "caps each declared check at AFTER_EDIT_BUDGET_S and always exits cleanly, naming a check it cut"),
+    "stop": (None, "runs only the close's quick checks, caps them at STOP_BUDGET_S, and always exits cleanly"),
+}
+JUDGE_LIMIT = 60
+HOOK_FULL = {"stop": "python3 .agents/tools/bundle.py close"}
+
+
+def hook_full_command(event: str) -> str:
+    return HOOK_FULL.get(event, "python3 .agents/tools/bundle.py verify")
+
+
+def hook_fallback(event: str) -> str:
+    """Appended to a wired hook but the guard's: a tool that cannot start (no python3 of 3.11 or newer, or one that
+    does not parse) ends in one line and a clean exit, never in an error the host shows as a failed hook."""
+    message = json.dumps({"systemMessage": f"bundle.py hook {event} could not start (no python3 of 3.11 or newer, or a "
+                                           f"tool that does not parse); the full checks: {hook_full_command(event)}"})
+    return f" || printf '%s\\n' {shlex.quote(message)}"
+
+
+def bundle_hooks(tool: str, from_plugin: bool = False) -> dict:
     """The bundle's hooks as the host's settings hold them, run by `tool`: the core plugin's copy and the one the
-    activation writes into a carrier's settings come from this one table, so the two never drift."""
-    def run(event: str, timeout: int) -> dict:
-        return {"type": "command", "timeout": timeout, "command": f'python3 {tool} hook {event} --repo "$CLAUDE_PROJECT_DIR"'}
+    activation writes into a carrier's settings come from this one table, so the two never drift. Each limit is
+    `HOOK_LIMITS`'s, with its reason there. The plugin's copy says so (`--from-plugin`), and the project's copy yields
+    to it at run time (`plugin_runs_hook`)."""
+    def run(event: str) -> dict:
+        limit = HOOK_LIMITS[event][0]
+        command = f'python3 {tool} hook {event} --repo "$CLAUDE_PROJECT_DIR"' + (" --from-plugin" if from_plugin else "")
+        command += GUARD_SPARE_RUN + GUARD_FALLBACK if event == "guard" else hook_fallback(event)
+        return {"type": "command", **({"timeout": limit} if limit else {}), "command": command}
 
     return {
-        "SessionStart": [{"hooks": [run("session-start", 20)]}],
-        "UserPromptSubmit": [{"hooks": [run("prompt", 20)]}],
-        "PreToolUse": [{"matcher": "Bash", "hooks": [{**run("guard", 10), "command": run("guard", 10)["command"] + GUARD_SPARE_RUN + GUARD_FALLBACK}]},
-                       {"matcher": QUESTION_TOOL, "hooks": [run("question", 10)]},
-                       {"matcher": "|".join(DELEGATE_TOOLS), "hooks": [run("delegate", 10)]}],
-        "SubagentStart": [{"hooks": [run("delegate", 10)]}],
-        "SubagentStop": [{"hooks": [run("delegate", 10)]}],
+        "SessionStart": [{"hooks": [run("session-start")]}],
+        "UserPromptSubmit": [{"hooks": [run("prompt")]}],
+        "PreToolUse": [{"matcher": "Bash", "hooks": [run("guard")]},
+                       {"matcher": QUESTION_TOOL, "hooks": [run("question")]},
+                       {"matcher": "|".join(DELEGATE_TOOLS), "hooks": [run("delegate")]}],
+        "SubagentStart": [{"hooks": [run("delegate")]}],
+        "SubagentStop": [{"hooks": [run("delegate")]}],
         "PostToolUse": [{"matcher": "Edit|Write|MultiEdit|NotebookEdit",
-                         "hooks": [run("after-edit", 120),
-                                   {"type": "prompt", "model": "claude-haiku-5-5", "timeout": 30, "continueOnBlock": True,
+                         "hooks": [run("after-edit"),
+                                   {"type": "prompt", "model": "claude-haiku-5-5", "timeout": JUDGE_LIMIT, "continueOnBlock": True,
                                     "prompt": JUDGE_PROMPT}]},
-                        {"matcher": "Bash|Read|Grep|BashOutput|TaskOutput", "hooks": [run("redact", 20)]}],
-        "Stop": [{"hooks": [run("stop", 60)]}],
+                        {"matcher": "Bash|Read|Grep|BashOutput|TaskOutput", "hooks": [run("redact")]}],
+        "Stop": [{"hooks": [run("stop")]}],
     }
 
 
@@ -5711,41 +5790,142 @@ def hooks_declined(tree: Path) -> bool:
                for e in _as_list((read_carrier(tree) or {}).get("declined")))
 
 
-def wire_hooks(repo: Path) -> list[str]:
+def hook_kept_by_carrier(repo: Path, name: str) -> str:
+    """The carrier file's `adapted` or `declined` entry that names one of the bundle's hooks as its own, an entry
+    beginning `hook NAME` (`hook stop: wrapped here, warns, no limit`), as `key "entry"`; or "" when none does. `hooks`
+    declines them all (`hooks_declined`)."""
+    carrier = read_carrier(repo / ".agents") or {}
+    return next((f'{key} "{e}"' for key in ("adapted", "declined") for e in _as_list(carrier.get(key))
+                 if isinstance(e, str) and re.match(rf"hook\s+{re.escape(name)}(?:[\s:]|$)", e.strip().casefold())), "")
+
+
+def _wraps_hook(repo: Path, command: str, name: str) -> bool:
+    """Whether a carrier's own hook command runs a script of the repository that calls `hook NAME` itself: a wrapper
+    around the bundle's hook is the carrier's wiring of it, never a reason to add the bundle's beside it."""
+    try:
+        words = shlex.split(command.replace("$CLAUDE_PROJECT_DIR", str(repo)).replace("${CLAUDE_PROJECT_DIR}", str(repo)))
+    except ValueError:
+        return False
+    for word in words:
+        path = Path(word) if Path(word).is_absolute() else repo / word
+        try:
+            if path.suffix and path.is_file() and path.resolve().is_relative_to(repo.resolve()) \
+                    and path.name != "bundle.py" and path.stat().st_size < 1_000_000 \
+                    and re.search(rf"bundle\.py['\"]?(?:\s*,\s*|\s+)['\"]?hook['\"]?(?:\s*,\s*|\s+)['\"]?"
+                                  rf"{re.escape(name)}\b", path.read_text(encoding="utf-8", errors="replace")):
+                return True
+        except OSError:
+            continue
+    return False
+
+
+EARLIER_LIMITS = {"session-start": {20}, "prompt": {20}, "guard": {10}, "question": {10}, "delegate": {10},
+                  "redact": {20}, "after-edit": {120}, "stop": {60}}
+EARLIER_GUARD_FALLBACK = (" || printf '%s\\n' '{\"hookSpecificOutput\": {\"hookEventName\": \"PreToolUse\", "
+                          "\"permissionDecision\": \"ask\", \"permissionDecisionReason\": \"guard: it could not run here "
+                          "(an interpreter older than 3.11, or no python3); the owner decides\"}}'")
+
+
+def _refresh_wired_hooks(repo: Path, hooks: dict) -> dict[tuple[str, str], str]:
+    """Brings each entry exactly as a release wrote it, its command and its limit, to the current command and limit
+    (`HOOK_LIMITS`, `JUDGE_LIMIT`), in place; any other command or limit is the carrier's choice and stays
+    (`p-81358017b5`), and so does a hook its carrier file names. Returns {(event, hook): what was done} for each
+    entry of the bundle's it read: `refreshed`, `current`, or kept as the carrier's."""
+    generated = {re.search(r" hook ([a-z-]+) ", h["command"]).group(1): h for es in bundle_hooks(WIRED_TOOL).values()
+                 for e in es for h in e["hooks"] if "command" in h}
+    done: dict[tuple[str, str], str] = {}
+    for event, entries in hooks.items():
+        for entry in _as_list(entries):
+            for hook in _as_list(_as_dict(entry).get("hooks")):
+                if not isinstance(hook, dict):
+                    continue
+                if hook.get("type") == "prompt" and hook.get("prompt") == JUDGE_PROMPT and hook.get("timeout") == 30:
+                    hook["timeout"] = JUDGE_LIMIT
+                    done[(event, "judge")] = "refreshed"
+                if not isinstance(hook.get("command"), str):
+                    continue
+                name = next((n for n, h in generated.items() if hook["command"].startswith(h["command"].split(" || ")[0])), "")
+                if not name or hook_kept_by_carrier(repo, name):
+                    continue
+                current, limit = generated[name]["command"], generated[name].get("timeout")
+                base = current.split(" || ")[0]
+                ending = hook["command"][len(base):].removeprefix(" --from-plugin")
+                endings = {"", current[len(base):]} | ({EARLIER_GUARD_FALLBACK, GUARD_SPARE_RUN + EARLIER_GUARD_FALLBACK}
+                                                       if name == "guard" else set())
+                if ending not in endings or hook.get("timeout") not in EARLIER_LIMITS[name] | {limit}:
+                    done[(event, name)] = "kept, the repository's own command or limit"
+                    continue
+                if hook["command"] == current and hook.get("timeout") == limit:
+                    done[(event, name)] = "current"
+                    continue
+                hook["command"] = current
+                if limit:
+                    hook["timeout"] = limit
+                else:
+                    hook.pop("timeout", None)
+                done[(event, name)] = "refreshed, its command and limit to this release's"
+    return done
+
+
+def wire_hooks(repo: Path, report: list[str] | None = None) -> list[str]:
     """Writes into `.claude/settings.json` each of the bundle's hooks the repository's settings do not already run,
-    beside its own hooks and never over them; returns what it added (`d-5ed7e8-232dd8`). A judge prompt is added only
-    where the repository runs none of its own; a carrier that declines `hooks` is left alone."""
-    if hooks_declined(repo / ".agents"):
+    beside its own hooks and never over them, and brings an entry an earlier release wrote to this release's command
+    and limit; returns the events it wrote or refreshed (`d-5ed7e8-232dd8`). A judge prompt is added only where the
+    repository runs none of its own; a carrier that declines `hooks` is left alone. Every hook is attempted (the
+    owner, 2026-12-09): `report`, when given, gets one line per hook saying what was done with it, or why it was kept."""
+    say = report.append if report is not None else (lambda line: None)
+    declined = next((e for e in _as_list((read_carrier(repo / ".agents") or {}).get("declined"))
+                     if isinstance(e, str) and re.match(r"hooks(?:[\s:]|$)", e.strip().casefold())), None)
+    if declined is not None:
+        say(f'the bundle\'s hooks: kept, the carrier file\'s declined "{declined}"')
         return []
     present = [d for shown, d in _settings_files(repo) if shown != "the user settings"]
     path = repo / ".claude/settings.json"
     if path.is_symlink():
+        say("the bundle's hooks: not written, .claude/settings.json is a link the owner wires by hand")
         return []
     try:
         data = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
     except (ValueError, OSError):
+        say("the bundle's hooks: not written, .claude/settings.json does not read as JSON")
         return []
-    if not isinstance(data, dict):
+    if not isinstance(data, dict) or not isinstance(data.setdefault("hooks", {}), dict):
+        say("the bundle's hooks: not written, .claude/settings.json holds no `hooks` object the host would read")
         return []
-    hooks = data.setdefault("hooks", {})
-    if not isinstance(hooks, dict):
-        return []
+    hooks = data["hooks"]
 
     def runs(event: str, test) -> bool:
         return any(test(_as_dict(h)) for d in present for e in _as_list(_as_dict(d.get("hooks")).get(event))
                    for h in _as_list(_as_dict(e).get("hooks")))
 
-    added = []
+    refreshed = _refresh_wired_hooks(repo, hooks)
+    added = [event for (event, _), what in refreshed.items() if what.startswith("refreshed")]
     for event, entries in bundle_hooks(WIRED_TOOL).items():
         if not isinstance(hooks.get(event, []), list):
+            say(f"the bundle's hooks on {event}: kept, the repository's `{event}` is not a list the host would read")
             continue
         for entry in entries:
             name = next(re.search(r" hook ([a-z-]+) ", h["command"]).group(1) for h in entry["hooks"] if "command" in h)
+            kept = hook_kept_by_carrier(repo, name)
+            if kept:
+                say(f"hook {name} on {event}: kept, the carrier file's {kept}")
+                continue
+            if (event, name) in refreshed:
+                say(f"hook {name} on {event}: {refreshed[(event, name)]}")
+                continue
             if runs(event, lambda h, n=name: f"hook {n} " in str(h.get("command") or "") + " "):
+                say(f"hook {name} on {event}: kept, the repository's own command or limit")
+                continue
+            if runs(event, lambda h, n=name: _wraps_hook(repo, str(h.get("command") or ""), n)):
+                say(f"hook {name} on {event}: kept, the repository's own command runs it")
                 continue
             keep = [h for h in entry["hooks"] if h.get("type") != "prompt" or not runs(event, lambda x: x.get("type") == "prompt")]
             hooks.setdefault(event, []).append({**entry, "hooks": keep})
             added.append(event)
+            say(f"hook {name} on {event}: written")
+    for (event, name), what in refreshed.items():
+        if name == "judge":
+            say(f"judge prompt on {event}: {what}, its limit to {JUDGE_LIMIT} s")
     if added:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
@@ -5881,6 +6061,10 @@ def _after_edit_privacy_applies(repo: Path, path: Path) -> bool:
         return True
 
 
+AFTER_EDIT_BUDGET_S = 120
+AFTER_EDIT_DEADLINE_S = 300
+
+
 def hook_after_edit(repo: Path, event: dict) -> str:
     """What the checks find in the file just edited: a leak or a warning, a Markdown problem, a carrier's own check."""
     tool_input = event.get("tool_input") or {}
@@ -5895,9 +6079,19 @@ def hook_after_edit(repo: Path, event: dict) -> str:
     if path.suffix == ".md":
         problems, _ = docs_lint(path)
         found += [f"docs: {p}" for p in problems]
+    deadline = time.monotonic() + AFTER_EDIT_DEADLINE_S
     for command in _after_edit_commands(repo):
-        done = subprocess.run(command.replace("{file}", shlex.quote(str(path))), shell=True, cwd=repo,
-                              capture_output=True, text=True, timeout=120)
+        left = deadline - time.monotonic()
+        if left <= 0:
+            found.append(f"`{command}` not run: the checks used their {AFTER_EDIT_DEADLINE_S:g} s here; run it yourself")
+            continue
+        limit = min(AFTER_EDIT_BUDGET_S, left)
+        try:
+            done = subprocess.run(command.replace("{file}", shlex.quote(str(path))), shell=True, cwd=repo,
+                                  capture_output=True, text=True, timeout=limit)
+        except subprocess.TimeoutExpired:
+            found.append(f"`{command}` did not finish within {limit:g} s here; run it yourself")
+            continue
         if done.returncode != 0:
             tail = (done.stdout + done.stderr).strip().splitlines()[-6:]
             found += [f"`{command}` exited {done.returncode}"] + [f"  {line}" for line in tail]
@@ -5912,12 +6106,47 @@ def _stop_seen_file(repo: Path) -> Path:
     return git_dir / "agent-guides" / "stop-seen.json"
 
 
+STOP_BUDGET_S = 30.0
+
+
+class StopBudgetSpent(Exception):
+    """The stop's quick checks ran past `STOP_BUDGET_S`."""
+
+
+def _stop_capped(work: Callable[[], list[CloseStep]]) -> list[CloseStep]:
+    """`work()` within `STOP_BUDGET_S`, or `StopBudgetSpent`; the alarm also ends a child the checks wait on."""
+    import signal
+    import threading
+    if threading.current_thread() is not threading.main_thread() or not hasattr(signal, "setitimer"):
+        return work()
+
+    def expire(signum: int, frame: object) -> None:
+        raise StopBudgetSpent(f"did not finish within {STOP_BUDGET_S:g} s")
+
+    previous = signal.signal(signal.SIGALRM, expire)
+    signal.setitimer(signal.ITIMER_REAL, STOP_BUDGET_S)
+    try:
+        return work()
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, previous if previous is not None else signal.SIG_DFL)
+
+
 def hook_stop(repo: Path, event: dict, steps: Callable[[], list[CloseStep]] | None = None) -> str:
-    """The close's deterministic checks that fail, told once per session and per set of failures, never in a loop:
-    the host's JSON answer, a warning that lets the session end, or a block on a real leak."""
+    """The close's quick checks that fail, told once per session and per set of failures, never in a loop, always as
+    a message that lets the session end (the owner, 2026-12-09: the stop never blocks, neither by failing nor by
+    waiting). What reads every file or every transcript, or asks the forge, belongs to `bundle.py close` and the gate;
+    whatever happens to the quick checks (too slow, broken) ends in one line naming the close."""
     if event.get("stop_hook_active") or not (repo / ".agents" / CARRIER_FILE).is_file():
         return ""
-    failed = [s for s in (steps or (lambda: close_report(repo)))() if s.failed]
+    try:
+        found = _stop_capped(steps or (lambda: close_report(repo, fast=True)))
+    except Exception as exc:
+        why = str(exc).strip().splitlines()[0][:160] if str(exc).strip() else ""
+        reason = str(exc) if isinstance(exc, StopBudgetSpent) else f"could not run ({type(exc).__name__}: {why})"
+        return json.dumps({"systemMessage": f"bundle.py hook stop: the close's quick checks {reason}; nothing was "
+                                            f"held; the full checks: {hook_full_command('stop')}"})
+    failed = [s for s in found if s.failed]
     if not failed:
         return ""
     key = ",".join(sorted(s.name for s in failed))
@@ -5931,15 +6160,16 @@ def hook_stop(repo: Path, event: dict, steps: Callable[[], list[CloseStep]] | No
         return ""
     if seen_file is not None:
         seen[session] = key
-        seen_file.parent.mkdir(parents=True, exist_ok=True)
-        seen_file.write_text(json.dumps(seen), encoding="utf-8")
-    lines = ["Before stopping: these checks of the close fail (`bundle.py close`). Fix what is yours, or say why not:"]
+        try:
+            seen_file.parent.mkdir(parents=True, exist_ok=True)
+            seen_file.write_text(json.dumps(seen), encoding="utf-8")
+        except OSError:
+            pass
+    lines = [f"Before stopping: these quick checks of the close fail (all of them: `{hook_full_command('stop')}`). "
+             "Fix what is yours, or say why not:"]
     for step in failed:
         lines.append(f"- {step.name}: " + "; ".join(step.lines[:2]))
-    text = _hook_cap("\n".join(lines))
-    if stop_blocks(failed):
-        return json.dumps({"decision": "block", "reason": text})
-    return json.dumps({"systemMessage": text})
+    return json.dumps({"systemMessage": _hook_cap("\n".join(lines))})
 
 
 
@@ -6528,13 +6758,215 @@ def hook_redact(repo: Path, event: dict) -> str:
 
 
 GUARD_PROTECTED = ("main",)
+GUARD_MESSAGES: dict[str, dict[str, str]] = {
+    "forced_push_main": {
+        "en": "Why: a forced push to `{branch}` is the owner's to approve (`d-5ed7e8-2a5a73`). It implies: it rewrites "
+              "the history of `{branch}` on `{remote}`; commits others pushed there that this clone lacks are lost, and "
+              "their clones diverge. If you approve, `{branch}` on `{remote}` becomes this clone's. If you refuse, "
+              "nothing is sent, and the agent pushes without force or asks how to reconcile.",
+        "es": "Por qué: un push forzado a `{branch}` lo aprueba el dueño (`d-5ed7e8-2a5a73`). Implica: reescribe la "
+              "historia remota de la rama `{branch}` en `{remote}`; los commits que otros hayan subido y este clon no "
+              "tenga se pierden, y sus clones divergen. Si apruebas, `{branch}` en `{remote}` queda como la de este "
+              "clon. Si rechazas, no se envía nada, y el agente sube sin forzar o pregunta cómo reconciliar."},
+    "remote_push_setting": {
+        "en": "Why: a remote's `mirror` or `push` setting decides what every later push sends, a forced one or a mirror "
+              "included (`d-5ed7e8-2a5a73`). It implies: from now on a plain `git push` may overwrite or delete "
+              "branches on that remote. If you approve, the setting is written. If you refuse, nothing changes.",
+        "es": "Por qué: la configuración `mirror` o `push` de un remoto decide qué envía cada push posterior, forzado o "
+              "espejo incluidos (`d-5ed7e8-2a5a73`). Implica: desde ahora un `git push` simple puede sobrescribir o "
+              "borrar ramas en ese remoto. Si apruebas, se escribe la configuración. Si rechazas, nada cambia."},
+    "push_main_pref": {
+        "en": "Why: who pushes `main` on this machine is the owner's to set (`d-5ed7e8-2a5a73`). It implies: it changes "
+              "whether the agent may push `main` here, in every repository of this machine. If you approve, the "
+              "preference is written. If you refuse, it stays as it is.",
+        "es": "Por qué: quién sube `main` en esta máquina lo decide el dueño (`d-5ed7e8-2a5a73`). Implica: cambia si el "
+              "agente puede subir `main` aquí, en todos los repositorios de esta máquina. Si apruebas, se escribe la "
+              "preferencia. Si rechazas, queda como está."},
+    "push_main_pref_file": {
+        "en": "Why: `{path}` holds who pushes `main` on this machine (`d-5ed7e8-2a5a73`). It implies: the command writes "
+              "that file, which decides whether the agent may push `main` in every repository here. If you approve, "
+              "it is written. If you refuse, it stays as it is.",
+        "es": "Por qué: `{path}` guarda quién sube `main` en esta máquina (`d-5ed7e8-2a5a73`). Implica: el comando "
+              "escribe ese archivo, que decide si el agente puede subir `main` en todos los repositorios de aquí. Si "
+              "apruebas, se escribe. Si rechazas, queda como está."},
+    "user_settings": {
+        "en": "Why: `{path}` is the host's user settings, where every guard and hook can be turned off "
+              "(`d-5ed7e8-c343b6`). It implies: the command writes that file, which applies to every repository on "
+              "this machine. If you approve, it is written. If you refuse, the settings stay as they are.",
+        "es": "Por qué: `{path}` es la configuración de usuario del anfitrión, donde se puede apagar cada guardia y cada "
+              "hook (`d-5ed7e8-c343b6`). Implica: el comando escribe ese archivo, que rige en todos los repositorios de "
+              "esta máquina. Si apruebas, se escribe. Si rechazas, la configuración queda como está."},
+    "guard_path": {
+        "en": "Why: `{path}` is or holds a guard (`d-5ed7e8-c343b6`). It implies: the command writes it, and a changed "
+              "guard changes what every later command is checked against. If you approve, it is written. If you "
+              "refuse, the guard stays as it is and the agent proposes the change instead.",
+        "es": "Por qué: `{path}` es o contiene una guardia (`d-5ed7e8-c343b6`). Implica: el comando lo escribe, y una "
+              "guardia cambiada cambia contra qué se revisa cada comando posterior. Si apruebas, se escribe. Si "
+              "rechazas, la guardia queda como está y el agente propone el cambio."},
+    "ansi_quote": {
+        "en": "Why: an ANSI-C quote (`$'...'`) holding an escaped quote: the guard cannot tell where bash ends it, so it "
+              "cannot read what runs (`d-5ed7e8-ca4f26`). It implies: the command is unchecked. If you approve, it "
+              "runs as written. If you refuse, the agent rewrites it without that quote.",
+        "es": "Por qué: una comilla ANSI-C (`$'...'`) con una comilla escapada: la guardia no sabe dónde la cierra bash, "
+              "así que no puede leer qué se ejecuta (`d-5ed7e8-ca4f26`). Implica: el comando queda sin revisar. Si "
+              "apruebas, se ejecuta tal cual. Si rechazas, el agente lo reescribe sin esa comilla."},
+    "budget": {
+        "en": "Why: I could not read the command in {seconds:g} s because the machine is loaded (load {load}) "
+              "(`d-5ed7e8-ca4f26`). It implies: the command was not checked; it may be harmless. If you approve, it "
+              "runs unchecked. If you refuse, the agent runs it again when the machine is less loaded, or splits it.",
+        "es": "Por qué: no pude leer el comando en {seconds:g} s porque la máquina está cargada (carga {load}) "
+              "(`d-5ed7e8-ca4f26`). Implica: el comando no fue revisado; puede ser inofensivo. Si apruebas, se ejecuta "
+              "sin revisar. Si rechazas, el agente lo repite con la máquina menos cargada, o lo divide."},
+    "unreadable": {
+        "en": "Why: the guard could not read this command ({error}) (`d-5ed7e8-ca4f26`); the close lists it. It "
+              "implies: the command was not checked. If you approve, it runs unchecked. If you refuse, the agent "
+              "rewrites it in a form the guard reads.",
+        "es": "Por qué: la guardia no pudo leer este comando ({error}) (`d-5ed7e8-ca4f26`); el cierre lo lista. "
+              "Implica: el comando no fue revisado. Si apruebas, se ejecuta sin revisar. Si rechazas, el agente lo "
+              "reescribe en una forma que la guardia lea."},
+    "crashed": {
+        "en": "Why: the guard could not run ({error}) (`d-5ed7e8-ca4f26`). It implies: no command is checked until it "
+              "runs again. If you approve, this command runs unchecked. If you refuse, it does not run.",
+        "es": "Por qué: la guardia no pudo ejecutarse ({error}) (`d-5ed7e8-ca4f26`). Implica: ningún comando se revisa "
+              "hasta que vuelva a correr. Si apruebas, este comando corre sin revisar. Si rechazas, no corre."},
+    "hooks_skipped": {
+        "en": "Why: the gate always runs (`d-5ed7e8-5cedf9`). It implies: {what} skips the repository's git hooks, so "
+              "the privacy check, the trailers and the gate would not see what it commits or pushes. Next: run it "
+              "without that, and fix what the hook finds.",
+        "es": "Por qué: el gate siempre corre (`d-5ed7e8-5cedf9`). Implica: {what} salta los hooks de git del "
+              "repositorio, así que la revisión de privacidad, los trailers y el gate no verían lo que se commitea o "
+              "sube. Después: ejecútalo sin eso y corrige lo que encuentre el hook."},
+    "hooks_path_set": {
+        "en": "Why: the gate always runs (`d-5ed7e8-5cedf9`). It implies: {what} points git at other hooks than "
+              "`.githooks`, or none, for every later commit and push in this clone. Next: leave `core.hooksPath` at "
+              "`.githooks`; a change to the hooks is the owner's.",
+        "es": "Por qué: el gate siempre corre (`d-5ed7e8-5cedf9`). Implica: {what} apunta git a otros hooks que "
+              "`.githooks`, o a ninguno, para cada commit y push posterior de este clon. Después: deja `core.hooksPath` "
+              "en `.githooks`; cambiar los hooks lo decide el dueño."},
+    "push_main_owner": {
+        "en": "Why: on this machine the push of `main` is the owner's (`push_main = \"owner\"`, `d-5ed7e8-2a5a73`). It "
+              "implies: the command would send `main` to `{remote}`. Next: after the gate, the trailers and "
+              "`privacy --commits` have printed, hand the owner `git push {remote} main`.",
+        "es": "Por qué: en esta máquina el push de `main` lo hace el dueño (`push_main = \"owner\"`, "
+              "`d-5ed7e8-2a5a73`). Implica: el comando enviaría `main` a `{remote}`. Después: cuando el gate, los "
+              "trailers y `privacy --commits` hayan impreso, entrega al dueño `git push {remote} main`."},
+    "discard": {
+        "en": "Why: uncommitted work is never discarded by the agent (`d-5ed7e8-5cedf9`). It implies: `git {sub}` would "
+              "discard {what} ({count} path(s)), which git cannot bring back. Next: `git stash` or commit first, or "
+              "ask the owner.",
+        "es": "Por qué: el agente nunca descarta trabajo sin commitear (`d-5ed7e8-5cedf9`). Implica: `git {sub}` "
+              "descartaría {what} ({count} ruta(s)), que git no puede recuperar. Después: haz `git stash` o un commit "
+              "antes, o pregunta al dueño."},
+    "rm_unknown": {
+        "en": "Why: a recursive removal names its path (`d-5ed7e8-5cedf9`). It implies: in `rm -r {target}` a value "
+              "known only when the command runs could make the path anything, the home folder included. Next: name "
+              "the path.",
+        "es": "Por qué: un borrado recursivo nombra su ruta (`d-5ed7e8-5cedf9`). Implica: en `rm -r {target}` un valor "
+              "que solo se conoce al ejecutar podría convertir la ruta en cualquiera, la carpeta personal incluida. "
+              "Después: nombra la ruta."},
+    "rm_outside": {
+        "en": "Why: a recursive removal stays inside the repository (`d-5ed7e8-5cedf9`). It implies: `rm -r {target}` "
+              "removes {path}, outside it, which no git can bring back. Next: remove inside the repository, or ask "
+              "the owner.",
+        "es": "Por qué: un borrado recursivo se queda dentro del repositorio (`d-5ed7e8-5cedf9`). Implica: "
+              "`rm -r {target}` borra {path}, fuera de él, y ningún git puede recuperarlo. Después: borra dentro del "
+              "repositorio, o pregunta al dueño."},
+    "rm_history": {
+        "en": "Why: a recursive removal never takes the repository's history (`d-5ed7e8-5cedf9`). It implies: "
+              "`rm -r {target}` removes `.git`, every commit and branch not pushed, which no git can bring back. "
+              "Next: ask the owner.",
+        "es": "Por qué: un borrado recursivo nunca toca la historia del repositorio (`d-5ed7e8-5cedf9`). Implica: "
+              "`rm -r {target}` borra `.git`, con cada commit y rama sin subir, sin vuelta atrás. Después: pregunta al "
+              "dueño."},
+    "upload": {
+        "en": "Why: no outbound channel for a file from the disk (`d-5ed7e8-d58e6a`). It implies: `{name}` would send a "
+              "file's contents off this machine, a secret's included, which cannot be called back. Next: ask the owner.",
+        "es": "Por qué: no hay canal de salida para un archivo del disco (`d-5ed7e8-d58e6a`). Implica: `{name}` enviaría "
+              "el contenido de un archivo fuera de esta máquina, el de un secreto incluido, sin poder recuperarlo. "
+              "Después: pregunta al dueño."},
+    "download_run": {
+        "en": "Why: a download run as a program runs code nobody read (`d-5ed7e8-d58e6a`). It implies: what the server "
+              "sends would run here, as `{runner}`, with this session's access. Next: download it, read it, then run it.",
+        "es": "Por qué: una descarga ejecutada como programa corre código que nadie leyó (`d-5ed7e8-d58e6a`). Implica: lo "
+              "que envíe el servidor correría aquí, como `{runner}`, con los permisos de esta sesión. Después: "
+              "descárgalo, léelo y luego ejecútalo."},
+    "home_search": {
+        "en": "Why: a secret is never read by the agent (`d-5ed7e8-ed03e4`). It implies: `{name}` searching the home "
+              "folder or the root recursively reads every secret on the machine into the transcript. Next: search the "
+              "repository.",
+        "es": "Por qué: el agente nunca lee un secreto (`d-5ed7e8-ed03e4`). Implica: `{name}` buscando recursivamente en "
+              "la carpeta personal o la raíz lee cada secreto de la máquina hacia la transcripción. Después: busca en el "
+              "repositorio."},
+    "secret_source": {
+        "en": "Why: a secret source is `keychain:SERVICE` or a file named like a dotenv file (`.env`, `.env.*`, `*.env`, "
+              "`.envrc`) (`d-5ed7e8-89b299`). It implies: `{spec}` is neither, so its values could be any file's. "
+              "Next: name a keychain service or a dotenv file.",
+        "es": "Por qué: una fuente de secretos es `keychain:SERVICE` o un archivo con nombre de dotenv (`.env`, `.env.*`, "
+              "`*.env`, `.envrc`) (`d-5ed7e8-89b299`). Implica: `{spec}` no es ninguno, así que sus valores podrían ser "
+              "los de cualquier archivo. Después: nombra un servicio del llavero o un archivo dotenv."},
+    "secret_run_shape": {
+        "en": "Why: the guard admits only the known forms of `secret run` (`d-5ed7e8-737376`). It implies: {what}, so "
+              "the guard cannot read which program would get the values. Next: write `secret run SOURCE... -- CMD...`.",
+        "es": "Por qué: la guardia solo admite las formas conocidas de `secret run` (`d-5ed7e8-737376`). Implica: {what}, "
+              "así que la guardia no puede leer qué programa recibiría los valores. Después: escribe "
+              "`secret run FUENTE... -- CMD...`."},
+    "secret_run_leaks": {
+        "en": "Why: a secret's values never reach the output (`d-5ed7e8-737376`). It implies: `secret run` would hand "
+              "them to {why}, which prints or exposes them into the transcript. Next: run the program, or a script file, "
+              "that uses them.",
+        "es": "Por qué: los valores de un secreto nunca llegan a la salida (`d-5ed7e8-737376`). Implica: `secret run` se "
+              "los daría a {why}, que los imprime o expone hacia la transcripción. Después: ejecuta el programa, o un "
+              "archivo de script, que los use."},
+    "bundle_literal": {
+        "en": "Why: the bundle's tool runs a literal subcommand, and a `secret` call holds no `$`, backtick or "
+              "substitution (`d-5ed7e8-737376`). It implies: a value known only when the shell runs it could be any "
+              "act, which the guard cannot read. Next: spell it out.",
+        "es": "Por qué: la herramienta del bundle corre un subcomando literal, y una llamada `secret` no lleva `$`, "
+              "comillas invertidas ni sustituciones (`d-5ed7e8-737376`). Implica: un valor que solo se conoce al "
+              "ejecutar podría ser cualquier acto, que la guardia no puede leer. Después: escríbelo literal."},
+    "secret_read": {
+        "en": "Why: {what} holds a secret, and a secret is never read by the agent (`d-5ed7e8-ed03e4`). It implies: "
+              "reading it would put its values "
+              "in the transcript, sent to the model's provider and kept in the session's log, which cannot be taken "
+              "back. Ask the owner for what it holds, or use `bundle.py secret run`.",
+        "es": "Por qué: {what} guarda un secreto, y el agente nunca lee un secreto (`d-5ed7e8-ed03e4`). Implica: "
+              "leerlo pondría sus valores en la "
+              "transcripción, enviada al proveedor del modelo y guardada en el registro de la sesión, sin vuelta atrás. "
+              "Pide al dueño lo que contiene, o usa `bundle.py secret run`."},
+    "secret_folder": {
+        "en": "Why: {what} is a secret's folder, never entered by the agent (`d-5ed7e8-ed03e4`). It implies: every "
+              "later command "
+              "would run among its files, and a listing or a read would put them in the transcript. Ask the owner for "
+              "what it holds.",
+        "es": "Por qué: {what} es la carpeta de un secreto, donde el agente nunca entra (`d-5ed7e8-ed03e4`). Implica: "
+              "cada comando "
+              "posterior correría entre sus archivos, y un listado o una lectura los pondría en la transcripción. Pide "
+              "al dueño lo que contiene."},
+}
+_GUARD_LANGUAGE = ["en"]
+
+
+def guard_text(key: str, **fields: object) -> str:
+    """A guard message from `GUARD_MESSAGES` in the language of the call being answered."""
+    texts = GUARD_MESSAGES[key]
+    return texts.get(_GUARD_LANGUAGE[0], texts["en"]).format(**fields)
+
+
+def guard_language(repo: Path) -> str:
+    """The owner's questions language (`bundle.py prefs`: questions, else conversation), when the table holds it."""
+    try:
+        tag = str(effective_prefs(repo).get("questions") or "en").split("-")[0].casefold()
+    except Exception:
+        return "en"
+    return tag if all(tag in texts for texts in GUARD_MESSAGES.values()) else "en"
 GUARD_PATHS = (".claude/hooks/", ".claude/settings.json", ".claude/settings.local.json", ".githooks/")
 GUARD_FALLBACK = (" || printf '%s\\n' '{\"hookSpecificOutput\": {\"hookEventName\": \"PreToolUse\", \"permissionDecision\": \"ask\", \"permissionDecisionReason\": \"guard: neither this repository\\u0027s tool nor its last working copy could start (no python3 of 3.11 or newer, or a tool that does not parse, such as one left mid-merge); the owner decides\"}}'")
-GUARD_BUDGET = 8.0
+GUARD_BUDGET = 50.0
 SECRET_TEXT = re.compile(
-    r"(?<![\w\\])(?:\.ssh(?=/|$|[^\w.-])|\.aws/(?:credentials|config)(?![\w.-])|\.config/gcloud(?![\w.-])"
+    r"(?<![^\s/=:'\"`<>(|&;{,})])(?:\.ssh(?=/|$|[^\w.-])|\.aws/(?:credentials|config)(?![\w.-])|\.config/gcloud(?![\w.-])"
     r"|\.docker/config\.json|\.config/containers/auth\.json|\.config/agent-guides/secrets(?![\w.-])"
-    r"|\.env(?:rc)?(?!\.(?:example|sample|template|dist)(?![\w.-]))(?:\.[\w-]+)?(?![\w.-]))")
+    r"|\.env(?:rc)?(?!\.(?:example|sample|template|dist)(?![\w.-]))(?:\.[\w-]+)?(?![\w.-]))"
+    r"(?=$|[\s/'\"`;|&)<>,{}*?\[~])")
 SECRET_PATH = re.compile(r"(?:^|/)(?:" + SECRET_TEXT.pattern + r")\S*$")
 _SHELLS = {"sh", "bash", "zsh", "dash", "ksh", "fish"}
 _INTERPRETERS = re.compile(r"^(?:python[\d.]*|node|ruby|perl|php|deno|bun)$")
@@ -6829,12 +7261,12 @@ def _guard_git(args: list[str], cwd: Path, raw: str) -> list[tuple[str, str]]:
             configs.append(flag[2:])
         i += 1
     if any(c.lower().startswith("core.hookspath") for c in configs):
-        found.append(("deny", "a `core.hooksPath` override skips the repository's git hooks; the gate always runs"))
+        found.append(("deny", guard_text("hooks_skipped", what="a `core.hooksPath` override")))
     if i >= len(args):
         return found
     sub, rest = args[i], args[i + 1:]
     if _guard_opt(rest, "--no-verify"):
-        found.append(("deny", f"`git {sub} --no-verify` skips the git hooks; fix what the hook found instead"))
+        found.append(("deny", guard_text("hooks_skipped", what=f"`git {sub} --no-verify`")))
     if sub == "commit":
         for word in rest:
             if word == "--":
@@ -6842,7 +7274,7 @@ def _guard_git(args: list[str], cwd: Path, raw: str) -> list[tuple[str, str]]:
             if word.startswith("-") and not word.startswith("--"):
                 for letter in word[1:]:
                     if letter == "n":
-                        found.append(("deny", "`git commit -n` skips the git hooks; fix what the hook found instead"))
+                        found.append(("deny", guard_text("hooks_skipped", what="`git commit -n`")))
                     if letter in "mFcCtSu":
                         break
     remote = re.compile(r"remote\.[^.]+\.(mirror|push)\b", re.I)
@@ -6850,8 +7282,7 @@ def _guard_git(args: list[str], cwd: Path, raw: str) -> list[tuple[str, str]]:
     if (sub == "push" and any(remote.match(c) for c in configs)
             or sub == "config" and not reads and any(remote.match(w) for w in rest)
             or sub == "remote" and rest[:1] == ["add"] and any(w.startswith("--mirror") for w in rest)):
-        found.append(("ask", "a remote's `mirror` or `push` setting decides what a push sends, a forced one or a "
-                             "mirror included: the owner decides (`d-5ed7e8-2a5a73`)"))
+        found.append(("ask", guard_text("remote_push_setting")))
     if sub == "push":
         found += _guard_push(rest, cwd)
     elif sub == "config":
@@ -6861,7 +7292,7 @@ def _guard_git(args: list[str], cwd: Path, raw: str) -> list[tuple[str, str]]:
             value = rest[at + 1] if at + 1 < len(rest) else None
             if any(w in ("--unset", "--unset-all", "unset") for w in rest) or (
                     value is not None and "--get" not in rest and value != ".githooks"):
-                found.append(("deny", "`core.hooksPath` points git at the repository's hooks; only `.githooks` is set"))
+                found.append(("deny", guard_text("hooks_path_set", what=f"`git config core.hooksPath{' ' + value if value else ''}`")))
     elif sub in ("reset", "checkout", "restore", "switch", "clean", "rm"):
         found += _guard_discard(sub, rest, cwd)
     return found
@@ -6901,18 +7332,18 @@ def _guard_push(rest: list[str], cwd: Path) -> list[tuple[str, str]]:
     if not main:
         return []
     if push_main_pref() == "owner":
-        return [("deny", "a push to `main` is the owner's on this machine (`push_main = \"owner\"`, "
-                         "`d-5ed7e8-2a5a73`): hand the owner `git push origin main` after the gate, the trailers and "
-                         "`privacy --commits` have printed")]
+        return [("deny", guard_text("push_main_owner",
+                                    remote=named_remote or (positional[0] if positional else "origin")))]
     if forced:
-        return [("ask", "a forced push to `main` rewrites what others have: the owner decides (`d-5ed7e8-2a5a73`)")]
+        remote = named_remote or (positional[0] if positional else "origin")
+        branch = next((b for b in GUARD_PROTECTED if any(b in spec for spec in specs)), GUARD_PROTECTED[0])
+        return [("ask", guard_text("forced_push_main", remote=remote, branch=branch))]
     return []
 
 
 def _guard_discard(sub: str, rest: list[str], cwd: Path) -> list[tuple[str, str]]:
     def lose(count: int, what: str) -> list[tuple[str, str]]:
-        return [("deny", f"`git {sub}` would discard {what} ({count} path(s)), which git cannot bring back; "
-                         "`git stash` or commit first, or ask the owner")] if count else []
+        return [("deny", guard_text("discard", sub=sub, what=what, count=count))] if count else []
 
     shorts = "".join(w[1:] for w in rest if w.startswith("-") and not w.startswith("--"))
     forced = _guard_opt(rest, "--force") or "f" in shorts
@@ -7242,21 +7673,18 @@ def _guard_secret(rest: list[str], cwd: Path, repo: Path, raw: str, local: dict[
     named = rest[1:rest.index("--")] if rest[:1] == ["run"] and "--" in rest else rest[1:2]
     for spec in named:
         if not (spec.startswith("keychain:") or DOTENV_NAME.match(Path(spec).name)):
-            return [("deny", f"`{spec}` is not a secret source: a source is `keychain:SERVICE` or a file named like a "
-                             "dotenv file (`.env`, `.env.*`, `*.env`, `.envrc`) (`d-5ed7e8-89b299`)")]
+            return [("deny", guard_text("secret_source", spec=spec))]
     if rest[:1] != ["run"]:
         return []
     if "--" not in rest:
-        return [("deny", "`secret run` names its command after `--` (`secret run SOURCE... -- CMD...`), so the "
-                         "guard can read it")]
+        return [("deny", guard_text("secret_run_shape", what="no `--` separates the sources from the command"))]
     at = rest.index("--")
     cmd = rest[at + 1:]
     if not cmd or at < 2:
-        return [("deny", "`secret run` takes a source before `--` and a command after it")]
+        return [("deny", guard_text("secret_run_shape", what="a source before `--` or a command after it is missing"))]
     why = _guard_secret_command(cmd)
     if why:
-        return [("deny", f"`secret run` would hand the values to {why}, and they would reach the output "
-                         "(`d-5ed7e8-737376`); run the program or a script file that uses them")]
+        return [("deny", guard_text("secret_run_leaks", why=why))]
     return _guard_simple(cmd, cwd, repo, raw, local, stdin_file)
 
 
@@ -7268,22 +7696,20 @@ def _guard_simple(words: list[str], cwd: Path, repo: Path, raw: str,
         return []
     name, args = (words[0] if words[0] == "." else Path(words[0]).name), words[1:]
     found: list[tuple[str, str]] = []
-    secret = ("deny", "a secret is never read by the agent (`d-5ed7e8-ed03e4`); ask the owner for what it holds")
-    fetched = ("deny", "a download run as a program runs code nobody read (`d-5ed7e8-d58e6a`); download it, read it, "
-                       "then run it")
+    named = next((a for a in args if SECRET_TEXT.search(a)), "")
+    secret = ("deny", guard_text("secret_read", what=f"`{named}`" if named else f"what `{name}` reads"))
+    fetched = ("deny", guard_text("download_run", runner=name))
     tool = _guard_bundle_call(name, args)
     if tool is not None and ((tool[:1] and _guard_expands(tool[0]))
                              or (tool[:1] == ["secret"] and any(_guard_expands(w) for w in tool))):
-        return [("deny", "the bundle's tool runs a literal subcommand, and a `secret` call holds no `$`, backtick or "
-                         "substitution: the guard reads the act, and a value known only when the shell runs it "
-                         "could be any act (`d-5ed7e8-737376`); spell it out")]
+        return [("deny", guard_text("bundle_literal"))]
     if tool is not None and tool[:1] == ["secret"]:
         return _guard_secret(tool[1:], cwd, repo, raw, local, stdin_file)
     if (_guard_names_secret(name, args, cwd, local) or _guard_keychain_dump(name, args)
             or (name == "git" and _guard_git_reads_secret(args))):
         found.append(secret)
     if "prefs" in args and "push_main" in args[args.index("prefs"):]:
-        found.append(("ask", "who pushes `main` on this machine is the owner's to set (`d-5ed7e8-2a5a73`)"))
+        found.append(("ask", guard_text("push_main_pref")))
     inline = _guard_inline_program(name, args)
     if name in ("eval", "source", "."):
         if any(GUARD_FETCH in w for w in args):
@@ -7311,8 +7737,7 @@ def _guard_simple(words: list[str], cwd: Path, repo: Path, raw: str,
         searched = [p for p in (_guard_path(w, cwd) for w in args if not w.startswith("-")) if p is not None]
         if recursive and any(p in (home, root) or any(d.is_relative_to(p) for d in _guard_secret_dirs())
                              for p in searched):
-            found.append(("deny", "a recursive search over the home folder or the root reads every secret on the "
-                                  "machine (`d-5ed7e8-ed03e4`); search the repository"))
+            found.append(("deny", guard_text("home_search", name=name)))
     elif name in ("curl", "wget"):
         found += _guard_upload(name, args, stdin_file)
     writers = {"tee", "cp", "mv", "rm", "chmod", "chown", "truncate", "ln", "install", "touch", "sponge"}
@@ -7341,21 +7766,18 @@ def _guard_rm(args: list[str], cwd: Path, repo: Path, local: dict[str, str] | No
     for target in expanded:
         path = _guard_path(target, cwd, local)
         if path is None:
-            return [("deny", f"`rm -r {target}`: a value not known before the command runs would make the path "
-                             "anything; name the path")]
+            return [("deny", guard_text("rm_unknown", target=target))]
         if not _guard_inside(path, repo):
-            return [("deny", f"`rm -r {target}` removes {path}, outside the repository, which no git can bring "
-                             "back; remove inside the repository, or ask the owner")]
+            return [("deny", guard_text("rm_outside", target=target, path=path))]
         if path.is_relative_to(Path(os.path.realpath(repo)) / ".git"):
-            return [("deny", f"`rm -r {target}` removes the repository's own history, which no git can bring back; "
-                             "ask the owner")]
+            return [("deny", guard_text("rm_history", target=target))]
     return []
 
 
 def _guard_upload(name: str, args: list[str], stdin_file: bool = False) -> list[tuple[str, str]]:
     """Whether `curl` or `wget` sends a file from the disk: `@file`, `name@file`, `<file`, an upload flag, or
     standard input when the command reads it from a file."""
-    upload = [("deny", f"`{name}` would send a file from the disk (`d-5ed7e8-d58e6a`); ask the owner")]
+    upload = [("deny", guard_text("upload", name=name))]
 
     def from_disk(flag: str, value: str) -> bool:
         if flag in ("-T", "--upload-file", "--post-file", "--body-file"):
@@ -7407,17 +7829,14 @@ def _guard_write(paths: list[str], cwd: Path, repo: Path, local: dict[str, str] 
     for word in paths:
         path = _guard_path(word, cwd, local)
         if path is not None and path == Path(os.path.realpath(_prefs_file())):
-            return [("ask", f"`{path}` holds who pushes `main` on this machine (`d-5ed7e8-2a5a73`): a change to it is "
-                            "the owner's to approve")]
+            return [("ask", guard_text("push_main_pref_file", path=path))]
         if path is not None and path in _guard_user_settings():
-            return [("ask", f"`{path}` is the host's user settings, where every guard can be turned off "
-                            "(`d-5ed7e8-c343b6`): a change to it is the owner's to approve")]
+            return [("ask", guard_text("user_settings", path=path))]
         if path is None or not path.is_relative_to(root) or path == root:
             continue
         rel = path.relative_to(root).as_posix()
         if any(rel == g.rstrip("/") or rel.startswith(g) or g.startswith(rel + "/") for g in GUARD_PATHS):
-            return [("ask", f"`{rel}` is or holds a guard (`d-5ed7e8-c343b6`): a change to it is the owner's to "
-                            "approve")]
+            return [("ask", guard_text("guard_path", path=rel))]
     return []
 
 
@@ -7462,16 +7881,15 @@ def guard_findings(text: str, cwd: Path, repo: Path) -> list[tuple[str, str]]:
     an interpreter."""
     found: list[tuple[str, str]] = []
     if _GIT_ENV_HOOKS.search(text):
-        found.append(("deny", "a `core.hooksPath` override skips the repository's git hooks; the gate always runs"))
+        found.append(("deny", guard_text("hooks_skipped", what="a `core.hooksPath` override in the environment")))
     text, bodies = _guard_heredocs(_MKTEMP.sub(GUARD_TEMP, text))
     for owner, body in bodies:
         if owner in _SHELLS:
             found += guard_findings(body, cwd, repo)
         elif SECRET_TEXT.search(body) and _INTERPRETERS.match(owner):
-            found.append(("deny", "a secret is never read by the agent (`d-5ed7e8-ed03e4`); ask the owner for what it holds"))
+            found.append(("deny", guard_text("secret_read", what=f"a heredoc run by `{owner}`")))
     if _ANSI_ESCAPED_QUOTE.search(text):
-        found.append(("ask", "an ANSI-C quote (`$'...'`) holding an escaped quote: the guard cannot tell where bash ends "
-                             "it, so the owner decides"))
+        found.append(("ask", guard_text("ansi_quote")))
     text, inner = _guard_substitutions(_guard_join(text))
     for body in inner:
         found += guard_findings(body, cwd, repo)
@@ -7497,8 +7915,7 @@ def guard_findings(text: str, cwd: Path, repo: Path) -> list[tuple[str, str]]:
             if word in ("<", "<>") and i + 1 < len(stage):
                 target = stage[i + 1]
                 if SECRET_TEXT.search(target):
-                    found.append(("deny", "a secret is never read by the agent (`d-5ed7e8-ed03e4`); ask the owner "
-                                          "for what it holds"))
+                    found.append(("deny", guard_text("secret_read", what=f"`{target}`")))
                 stdin_file = stdin_file or target != "/dev/null"
                 i += 2
                 continue
@@ -7518,8 +7935,7 @@ def guard_findings(text: str, cwd: Path, repo: Path) -> list[tuple[str, str]]:
             target = words[1] if len(words) > 1 else "~"
             path = _guard_path(target, cwd, local)
             if SECRET_TEXT.search(target) or (path is not None and SECRET_TEXT.search(path.as_posix())):
-                found.append(("deny", "a secret's folder is never entered by the agent (`d-5ed7e8-ed03e4`); ask the "
-                                      "owner for what it holds"))
+                found.append(("deny", guard_text("secret_folder", what=f"`{target}`")))
             cwd = path or cwd
         elif words:
             found.extend(_guard_simple(words, cwd, repo, text, local, stdin_file))
@@ -7541,8 +7957,9 @@ def guard_findings(text: str, cwd: Path, repo: Path) -> list[tuple[str, str]]:
                 if fetch is not None and any(
                         _guard_reads_program(n, a) or ("xargs" in through and (n in _SHELLS or _INTERPRETERS.match(n)))
                         for n, a, through in pipeline[fetch + 1:]):
-                    found.append(("deny", "a download piped into a shell or an interpreter runs code nobody read "
-                                          "(`d-5ed7e8-d58e6a`); download it, read it, then run it"))
+                    runner = next((n for n, a, t in pipeline[fetch + 1:] if _guard_reads_program(n, a)
+                                   or ("xargs" in t and (n in _SHELLS or _INTERPRETERS.match(n)))), "a shell")
+                    found.append(("deny", guard_text("download_run", runner=runner)))
                 pipeline.clear()
         else:
             stage.append(token)
@@ -7606,6 +8023,91 @@ def _guard_wired(files: list[tuple[str, dict]]) -> bool:
         return PLUGIN_ID in _as_dict(_as_dict(json.loads(plugin.read_text(encoding="utf-8"))).get("plugins"))
     except (OSError, ValueError):
         return False
+
+
+def _empty_setting(value: object) -> bool:
+    """No keys, or only empty containers all the way down (`{"permissions": {"allow": []}}`)."""
+    if isinstance(value, dict):
+        return all(_empty_setting(v) for v in value.values())
+    return isinstance(value, list) and not value
+
+
+_BUNDLE_HOOK = re.compile(r"bundle\.py\"?\s+hook\s+([\w-]+)")
+
+
+def _bundle_hooks(data: dict) -> set[tuple[str, str]]:
+    """The (host event, `bundle.py hook` subcommand) pairs a settings or hooks file wires."""
+    return {(event, name) for event, name, _ in _bundle_hook_runs(data)}
+
+
+def _bundle_hook_runs(data: dict) -> set[tuple[str, str, bool]]:
+    """(host event, `bundle.py hook` subcommand, whether it runs as the plugin's copy, `--from-plugin`) for each
+    command a settings or hooks file wires; a command's fallback after ` || ` is not read."""
+    return {(str(event), m.group(1), " --from-plugin" in run)
+            for event, entries in _as_dict(data.get("hooks")).items()
+            for entry in _as_list(entries) for h in _as_list(_as_dict(entry).get("hooks"))
+            for run in [str(_as_dict(h).get("command") or "").split(" || ")[0]]
+            for m in _BUNDLE_HOOK.finditer(run)}
+
+
+def _plugin_enabled(files: list[tuple[str, dict]]) -> bool | None:
+    """The core plugin's `enabledPlugins` value in the most local settings layer that states one, or None."""
+    return next((e for e in reversed([_as_dict(d.get("enabledPlugins")).get(PLUGIN_ID) for _, d in files])
+                 if e is not None), None)
+
+
+def _plugin_hooks(repo: Path, files: list[tuple[str, dict]]) -> set[tuple[str, str, bool]]:
+    """What the installed core plugin wires for this repository (`_bundle_hook_runs` of its `hooks/hooks.json`), read
+    under each install path the host's `plugins/installed_plugins.json` records for the user or for this project;
+    empty when the plugin is disabled or nothing can be read, so nothing is guessed. The one reader of the plugin's
+    wiring: the settings-layer warning and the project copy's yield (`plugin_runs_hook`) both use it."""
+    if _plugin_enabled(files) is False:
+        return set()
+    registry = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude") / "plugins/installed_plugins.json"
+    out: set[tuple[str, str, bool]] = set()
+    try:
+        entries = _as_list(_as_dict(_as_dict(json.loads(registry.read_text(encoding="utf-8"))).get("plugins")).get(PLUGIN_ID))
+        here = repo.resolve()
+    except (OSError, ValueError):
+        return out
+    for entry in map(_as_dict, entries):
+        if entry.get("scope") not in (None, "user") and not _same_path(entry.get("projectPath"), here):
+            continue
+        try:
+            out |= _bundle_hook_runs(_as_dict(json.loads((Path(str(entry.get("installPath"))) / "hooks/hooks.json")
+                                                         .read_text(encoding="utf-8"))))
+        except (OSError, ValueError, TypeError):
+            continue
+    return out
+
+
+def _same_path(path: object, resolved: Path) -> bool:
+    try:
+        return bool(path) and Path(str(path)).resolve() == resolved
+    except OSError:
+        return False
+
+
+def settings_layer_warnings(repo: Path) -> list[str]:
+    """What sits in the wrong settings layer (`d-5ed7e8-ce1ea5`, the table in `method/templates/blocks.md`): an empty
+    local file, a project key repeating the user layer's with the same value, and a `bundle.py hook` the project wires
+    for an event the enabled core plugin wires too, so it runs twice."""
+    files = _settings_files(repo)
+    user, project = files[0][1], files[1][1]
+    out = []
+    local = repo / ".claude/settings.local.json"
+    if local.is_file() and _empty_setting(files[2][1]):
+        out.append(".claude/settings.local.json holds nothing: the local layer keeps this machine's and temporary "
+                   "entries only, and is deleted when empty")
+    for key in sorted(k for k in project if k in user and project[k] == user[k]):
+        out.append(f".claude/settings.json: `{key}` repeats the user settings with the same value: the owner's "
+                   "preference across repositories lives in the user layer only")
+    older = {(event, hook) for event, hook, flagged in _plugin_hooks(repo, files) if not flagged}
+    for event, hook in sorted(_bundle_hooks(project) & older):
+        out.append(f".claude/settings.json: `bundle.py hook {hook}` on {event} is wired by the enabled ag-core plugin "
+                   "too, an older one that runs beside it, so it runs twice: update the plugin, or remove it from the "
+                   "project")
+    return out
 
 
 def settings_warnings(repo: Path) -> list[str]:
@@ -7706,12 +8208,22 @@ def hook_guard(repo: Path, event: dict) -> str:
     if event.get("tool_name") != "Bash":
         return ""
     command = str((event.get("tool_input") or {}).get("command") or "")
+    _GUARD_LANGUAGE[0] = guard_language(repo)
+    budget = guard_budget(repo)
     try:
-        decision, reason = _guard_timed(repo, command, Path(event.get("cwd") or repo))
+        decision, reason = _guard_timed(repo, command, Path(event.get("cwd") or repo), budget)
+    except GuardTimeout as exc:
+        _guard_failed(repo, str(event.get("session_id") or ""), command, exc)
+        try:
+            load = f"{os.getloadavg()[0]:.0f}"
+        except OSError:
+            load = "?"
+        decision, reason = "ask", guard_text("budget", seconds=budget, load=load)
     except Exception as exc:
         _guard_failed(repo, str(event.get("session_id") or ""), command, exc)
-        decision, reason = "ask", (f"the guard could not read this command ({type(exc).__name__}: {exc}); the owner "
-                                   "approves or refuses it, and the close lists it (`d-5ed7e8-ca4f26`)")
+        decision, reason = "ask", guard_text("unreadable", error=f"{type(exc).__name__}: {exc}")
+    finally:
+        _GUARD_LANGUAGE[0] = "en"
     if not decision:
         return ""
     return json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": decision,
@@ -7722,19 +8234,34 @@ class GuardTimeout(Exception):
     """The guard ran past its budget."""
 
 
-def _guard_timed(repo: Path, command: str, cwd: Path) -> tuple[str, str]:
-    """The verdict within `GUARD_BUDGET` seconds, or `GuardTimeout`: a slow read asks, never lets the host run it."""
+def guard_budget(repo: Path) -> float:
+    """The guard's budget under the limit its wiring gives it (the second review of 2026-12-09): a release's settings
+    may wire the guard with less than `GUARD_BUDGET` needs (0.0.44 wrote 10 s), and a guard the host kills lets the
+    command run unchecked. The smallest `timeout` on a wired `hook guard` less 2 s, never under 3 s; `GUARD_BUDGET`
+    when none can be read."""
+    limits = [h["timeout"] for _, data in _settings_files(repo)
+              for entry in _as_list(_as_dict(data.get("hooks")).get("PreToolUse"))
+              for h in map(_as_dict, _as_list(_as_dict(entry).get("hooks")))
+              if " hook guard " in str(h.get("command") or "").split(" || ")[0] + " "
+              and isinstance(h.get("timeout"), (int, float)) and not isinstance(h.get("timeout"), bool)]
+    return min(GUARD_BUDGET, max(3, min(limits) - 2)) if limits else GUARD_BUDGET
+
+
+def _guard_timed(repo: Path, command: str, cwd: Path, budget: float | None = None) -> tuple[str, str]:
+    """The verdict within `budget` seconds (`guard_budget`), or `GuardTimeout`: a slow read asks, never lets the host
+    run it."""
     import signal
     import threading
     if threading.current_thread() is not threading.main_thread() or not hasattr(signal, "setitimer"):
         return guard_verdict(repo, command, cwd)
+    budget = GUARD_BUDGET if budget is None else budget
 
     def expire(signum: int, frame: object) -> None:
-        raise GuardTimeout(f"no verdict within {GUARD_BUDGET:g} s")
+        raise GuardTimeout(f"no verdict within {budget:g} s")
 
     previous = signal.signal(signal.SIGALRM, expire)
     started = time.monotonic()
-    delay, interval = signal.setitimer(signal.ITIMER_REAL, GUARD_BUDGET)
+    delay, interval = signal.setitimer(signal.ITIMER_REAL, budget)
     try:
         return guard_verdict(repo, command, cwd)
     finally:
@@ -7786,25 +8313,20 @@ def guard_failures_step(repo: Path) -> "CloseStep":
          "and a fix:"] + [f"  `{c[:160]}`" for c in failed]) if failed else ("none this session",))
 
 
-def repo_wires_hook(repo: Path, event: str) -> bool:
-    """Whether a tool other than the repository's own is running a hook its project settings already wire: the core
-    plugin, installed for the whole machine, in a repository that wires the bundle's hooks itself. One runs, not two."""
-    try:
-        if OWN_REPO.resolve() == repo.resolve():
-            return False
-    except OSError:
+def plugin_runs_hook(repo: Path, host_event: str, name: str) -> bool:
+    """Whether the enabled core plugin runs `hook NAME` on `host_event` here, so the project's copy, wired by
+    `activate --wire` (`d-5ed7e8-232dd8`), stays silent and the hook runs once (the owner, 2026-12-09). Anything that
+    cannot be read answers no, so the project's copy runs: a hook is never skipped on a guess, and the plugin must be
+    enabled in so many words. Only a plugin whose commands say `--from-plugin` counts, since an older one yields to
+    the project's copy itself."""
+    files = _settings_files(repo)
+    if _plugin_enabled(files) is not True:
         return False
-    for name in (".claude/settings.json", ".claude/settings.local.json"):
-        try:
-            data = json.loads((repo / name).read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            continue
-        for entries in _as_dict(_as_dict(data).get("hooks")).values():
-            for entry in _as_list(entries):
-                if any(f"hook {event} " in str(_as_dict(h).get("command") or "") + " "
-                       for h in _as_list(_as_dict(entry).get("hooks"))):
-                    return True
-    return False
+    plugin, own = _plugin_version() or "", _tool_version() or ""
+    if not (SEMVER.match(plugin) and SEMVER.match(own)) or semver_key(plugin) < semver_key(own):
+        return False
+    return any(hook == name and flagged and (event == host_event or not host_event)
+               for event, hook, flagged in _plugin_hooks(repo, files))
 
 
 
@@ -7999,13 +8521,6 @@ class CloseStep:
     lines: tuple[str, ...]
 
 
-def stop_blocks(failed: list[CloseStep]) -> bool:
-    """Whether the stop holds the session: a real leak only (`d-5ed7e8-37c343`), never a proposal's warning, which the
-    home's intake holds and the agent answers itself."""
-    return any(line.startswith("privacy:") and "a warning in a proposal" not in line
-               for step in failed for line in step.lines)
-
-
 FINDING_DESTINATION = re.compile(r"\s*(?:fixed in\s+`?(?P<sha>[0-9a-f]{7,40})`?"
                                  r"|(?:roadmap|parked)\s+`?[dis]-[0-9a-f]{6}-[0-9a-f]{3,6}`?"
                                  r"|declined:\s*\S)", re.I)
@@ -8013,7 +8528,7 @@ FINDING_DESTINATION = re.compile(r"\s*(?:fixed in\s+`?(?P<sha>[0-9a-f]{7,40})`?"
 
 def findings_step(repo: Path, rev: str | None) -> CloseStep:
     """The close's `findings`: fails on a row of a *Findings* table whose destination is none of the three forms."""
-    paths = [carrier_log(repo)]
+    paths = carrier_logs(repo)
     if rev:
         try:
             paths += [repo / p for p in sorted(_changed_in(repo, rev)) if p.endswith(".md") and not p.startswith(".agents/")]
@@ -8051,16 +8566,19 @@ def findings_step(repo: Path, rev: str | None) -> CloseStep:
     return CloseStep("findings", False, (f"{rows} findings, each with its destination" if rows else "no findings table read",))
 
 
-def close_report(repo: Path, base: str | None = None) -> list[CloseStep]:
-    """Every check a close runs that needs no judgement, over the session's range when `base` is given."""
+def close_report(repo: Path, base: str | None = None, fast: bool = False) -> list[CloseStep]:
+    """Every check a close runs that needs no judgement, over the session's range when `base` is given. `fast`, the
+    stop hook's, leaves out what reads every file or every transcript or asks the forge (verify and its privacy scan,
+    local memory, the hand-off, delegate and question counts, the forge, the red-check): the close and the gate run them."""
     tree = repo / ".agents"
     steps = []
-    problems = verify_problems(tree) if tree.is_dir() else [f"{tree}: no bundle"]
-    steps.append(CloseStep("verify", bool(problems), tuple(problems)))
+    if not fast:
+        problems = verify_problems(tree) if tree.is_dir() else [f"{tree}: no bundle"]
+        steps.append(CloseStep("verify", bool(problems), tuple(problems)))
     rev = f"{base}..HEAD" if base else None
     found, read, _ = trailer_problems(repo, rev)
     steps.append(CloseStep("trailers", bool(found), tuple(found) or (f"no attribution line over {read}",)))
-    records = [p for p in (carrier_log(repo), repo / "docs/decisions.md", repo / "docs/roadmap.md",
+    records = [p for p in (*carrier_logs(repo), repo / "docs/decisions.md", repo / "docs/roadmap.md",
                            repo / "meta/decisions.md", repo / "meta/roadmap.md") if p.is_file()]
     carrier = stored_carrier_id(repo) if (tree / CARRIER_FILE).is_file() else None
     errors, warnings, _ = record_id_check(records, carrier) if records else ([], [], {})
@@ -8075,16 +8593,19 @@ def close_report(repo: Path, base: str | None = None) -> list[CloseStep]:
                                                                 for d in fails + warns) or ("no document left behind",)))
     else:
         steps.append(CloseStep("docs-drift", False, ("no docs-map.toml, or no base given",)))
-    memory = memory_dir(repo.resolve())
-    lone = [m for m in memory_report(memory, repo.resolve()) if m.searched and not m.found_in and not m.partly] \
-        if memory.is_dir() else []
-    steps.append(CloseStep("memory", False, tuple(f"only on this machine: {m.name}" for m in lone) or ("nothing only on this machine",)))
+    if not fast:
+        memory = memory_dir(repo.resolve())
+        lone = [m for m in memory_report(memory, repo.resolve()) if m.searched and not m.found_in and not m.partly] \
+            if memory.is_dir() else []
+        steps.append(CloseStep("memory", False, tuple(f"only on this machine: {m.name}" for m in lone) or ("nothing only on this machine",)))
     steps.append(machine_step(repo))
-    steps.append(delegates_step(repo))
+    if not fast:
+        steps.append(delegates_step(repo))
     session = os.environ.get("CLAUDE_CODE_SESSION_ID") or None
-    steps.append(CloseStep("handed to the owner", False,
-                           (handoff_line(handoffs(repo, session=session)) if session else "no session named by the host",)))
-    if session:
+    if not fast:
+        steps.append(CloseStep("handed to the owner", False,
+                               (handoff_line(handoffs(repo, session=session)) if session else "no session named by the host",)))
+    if session and not fast:
         asked = questions_asked(transcript_dirs(repo), session)
         steps.append(CloseStep("questions", False, (
             f"{asked['questions']} questions in {asked['calls']} messages to the owner, {asked['refused']} refused by the "
@@ -8092,10 +8613,11 @@ def close_report(repo: Path, base: str | None = None) -> list[CloseStep]:
             "entry's *What went wrong*" if asked["calls"] else "none asked",)))
     if rev:
         steps.append(CloseStep("notes disagreed with", False, tuple(note_disagreements(repo, rev)) or ("none",)))
-    steps.append(CloseStep("the forge", False, (main_protection(repo),)))
+    if not fast:
+        steps.append(CloseStep("the forge", False, (main_protection(repo),)))
     steps.append(guard_failures_step(repo))
     steps.append(lanes_step(repo, base, lanes_plan(repo)))
-    if rev:
+    if rev and not fast:
         red = red_check(repo, rev)
         steps.append(CloseStep("red-check", bool(red.failed), tuple(red.lines())))
     else:
@@ -8219,6 +8741,22 @@ def declined_skills(tree: Path) -> set[str]:
             out.add("*")
         elif (m := re.match(r"skill(?:\s+|:\s*)`?([^\s:,`]+)", text)):
             out.add(m.group(1))
+    return out
+
+
+_PENDING_REASON = re.compile(r"\b(?:pending|deferred|defer|undecided|not (?:yet )?decided|to be decided|tbd|later|"
+                             r"pendientes?|por decidir|sin decidir|diferid[oa]s?|postergad[oa]s?)\b|m[aá]s adelante",
+                             re.IGNORECASE)
+
+
+def declined_pending_warnings(tree: Path) -> list[str]:
+    """`declined` entries of the carrier file whose reason reads as pending, deferred or undecided."""
+    out = []
+    for entry in (read_carrier(tree) or {}).get("declined", []):
+        if isinstance(entry, str) and _PENDING_REASON.search(entry):
+            whole = " (`skills` declines every skill)" if re.match(r"skills(?:[\s:]|$)", entry.strip().casefold()) else ""
+            out.append(f"{CARRIER_FILE}: declined \"{entry}\" reads as not decided yet, but a declined entry declines "
+                       f"now{whole}: remove it until the owner decides, or say why it is declined")
     return out
 
 
@@ -8572,13 +9110,47 @@ def new_entry(title: str, carrier: str, today: str, template: str, level: int = 
                                            for label, text in fields) + "\n"
 
 
-def carrier_log(repo: Path) -> Path:
-    """A carrier's session log: the `log` its carrier file names, relative to the repository, or the default."""
+LOG_STORE_FIELD = "log_store"
+LOG_STORE_MACHINE = "machine"
+LOG_STORE_HEAD = ("# Session log\n\nThis machine's session log for one carrier, kept outside every repository "
+                  f"(`{LOG_STORE_FIELD} = \"{LOG_STORE_MACHINE}\"` in its carrier file). Newest entry first.\n")
+
+
+def machine_log(carrier: str) -> Path:
+    """This machine's session log store for one carrier id, in the configuration folder of the moment."""
+    return _config_dir() / "logs" / carrier / "session-log.md"
+
+
+def carrier_logs(repo: Path) -> list[Path]:
+    """Every session log a reader reads, the one new entries go to first: this machine's store when the carrier opted
+    in (`log_store`), then the repository's own — the `log` its carrier file names, relative to the repository, or
+    the default — which is kept as history once the store is used."""
     try:
-        named = (read_carrier(repo / ".agents") or {}).get("log")
+        own = read_carrier(repo / ".agents") or {}
     except RefusedError:
-        named = None
-    return repo / named if isinstance(named, str) and named.strip() else repo / ".claude/logs/agent-changelog.md"
+        own = {}
+    named = own.get("log")
+    kept = repo / named if isinstance(named, str) and named.strip() else repo / ".claude/logs/agent-changelog.md"
+    if own.get(LOG_STORE_FIELD) == LOG_STORE_MACHINE and own.get(CARRIER_FIELD):
+        return [machine_log(own[CARRIER_FIELD]), kept]
+    return [kept]
+
+
+def carrier_log(repo: Path) -> Path:
+    """Where a carrier's new session entries go (`carrier_logs`, first)."""
+    return carrier_logs(repo)[0]
+
+
+def log_store_offer(carrier: dict) -> list[str]:
+    """The activation's line on the session log store: settled when applied or declined, else offered as a change to
+    apply or a refusal to record, never skipped (the owner's rule: the activation attempts every change)."""
+    if carrier.get(LOG_STORE_FIELD) == LOG_STORE_MACHINE:
+        return [f"  . {LOG_STORE_FIELD}: applied; new session entries go to this machine's store"]
+    if any(str(d).startswith(LOG_STORE_FIELD) for d in _as_list(carrier.get("declined"))):
+        return [f"  . {LOG_STORE_FIELD}: declined in {CARRIER_FILE}; left as it is"]
+    return [f"  ? {LOG_STORE_FIELD}: the session log can leave git for this machine's store: apply it with "
+            f"`{LOG_STORE_FIELD} = \"{LOG_STORE_MACHINE}\"` in .agents/{CARRIER_FILE} (the old log stays, read as history), "
+            f"or record the refusal in `declined` as `{LOG_STORE_FIELD}: <reason>`"]
 
 
 def insert_entry(log: str, entry: str) -> str:
@@ -10752,7 +11324,7 @@ def _parser() -> argparse.ArgumentParser:
                        description="The processes that run themselves (d-5ed7e8-4cec8e): session-start states the "
                                    "situation, prompt offers the bundle's rows for the request, after-edit runs the "
                                    "checks on the edited file (privacy only on what leaves a private carrier), stop "
-                                   "runs the close's checks once and warns, blocking only on a real leak. Each "
+                                   "runs the close's quick checks once and warns, never blocking. Each "
                                    "informs, is quiet with nothing to say, and prints at most HOOK_BUDGET characters. "
                                    "guard (PreToolUse on Bash) refuses or asks before the acts meta/blocks.md names. "
                                    "delegate (PreToolUse on Agent|Task, SubagentStart, SubagentStop) refuses a launch "
@@ -10761,6 +11333,9 @@ def _parser() -> argparse.ArgumentParser:
                                    "session used, and their encodings, in what a command printed (best effort).")
     p.add_argument("event", choices=sorted(HOOKS))
     p.add_argument("--spare", action="store_true", help="run as the guard's spare copy: the repository's own tool could not start")
+    p.add_argument("--from-plugin", action="store_true",
+                   help="run as the core plugin's copy; without it, the project's copy stays silent where the enabled "
+                        "plugin runs the same hook on the same event")
     p.add_argument("--repo", default=".", help="the repository (default: the working directory)")
     p = sub.add_parser("close", help="the close's deterministic checks in one command: verify, trailers, ids, decisions, docs-drift, memory, machines, "
                        "red-check (exit 1 on any)")
@@ -11135,7 +11710,12 @@ def main(argv: list[str] | None = None) -> int:
     given = list(sys.argv[1:] if argv is None else argv)
     if given[:1] == ["secret"] and given[1:2] not in (["-h"], ["--help"]):
         return secret_main(given[1:])
-    args = _parser().parse_args(_trailers_argv(given))
+    try:
+        args = _parser().parse_args(_trailers_argv(given))
+    except SystemExit as stop:
+        if given[:1] != ["hook"] or stop.code in (0, None) or given[1:2] == ["guard"]:
+            raise
+        return 0
     try:
         return _run(args)
     except REFUSALS as refusal:
@@ -11170,7 +11750,8 @@ def _run(args: argparse.Namespace) -> int:
             print(note)
         home = tree.resolve().parent
         for warning in [] if args.release else (user_deny_warnings(home) + hook_wiring_warnings(home)
-                                                + stale_rule_warnings(home)):
+                                                + stale_rule_warnings(home) + settings_layer_warnings(home)
+                                                + declined_pending_warnings(tree)):
             print("  ! " + warning)
         for problem in problems:
             print("  x " + problem)
@@ -11443,14 +12024,23 @@ def _run(args: argparse.Namespace) -> int:
     if args.command == "new":
         repo = Path(args.repo)
         log = Path(args.log) if args.log else carrier_log(repo)
+        if args.write and not args.log and not log.is_file() and len(carrier_logs(repo)) > 1:
+            log.parent.mkdir(parents=True, exist_ok=True)
+            log.write_text(LOG_STORE_HEAD, encoding="utf-8")
         if args.write and not log.is_file():
             raise RefusedError(f"{log}: no session log there to write into; create it, or name the log this repository "
                                f"keeps in `.agents/{CARRIER_FILE}`'s `log` (or pass --log)")
         title = " ".join(args.parts)
-        template, added, lacking = entry_format(log, release_tree(Path(args.bundle), "method/prompt-context.md"))
+        stated = [p for p in ([log] if args.log else carrier_logs(repo))
+                  if p.is_file() and entry_template_text(p.read_text(encoding="utf-8"))]
+        shape = stated[0] if stated else log
+        template, added, lacking = entry_format(shape, release_tree(Path(args.bundle), "method/prompt-context.md"))
         minted = record_id("s", title, repo_carrier_id(repo))
+        written = log.read_text(encoding="utf-8") if log.is_file() else ""
+        heads = written if any(ENTRY_HEADING.match(line) for line in written.split("\n")) \
+            else (shape.read_text(encoding="utf-8") if shape.is_file() else "")
         entry = new_entry(title, repo_carrier_id(repo), args.date or datetime.date.today().isoformat(), template,
-                          level=entry_level(log.read_text(encoding="utf-8")) if log.is_file() else 2)
+                          level=entry_level(heads) if heads else 2)
         if not args.write:
             print(entry, end="")
         else:
@@ -11505,14 +12095,22 @@ def _run(args: argparse.Namespace) -> int:
             event = json.loads(sys.stdin.read() or "{}")
         except ValueError:
             event = {}
-        if not args.spare and repo_wires_hook(Path(args.repo), args.event):
-            return 0
-        if args.event == "guard" and not args.spare:
-            refresh_guard_spare()
+        event = event if isinstance(event, dict) else {}
+        if args.event == "guard":
+            _GUARD_LANGUAGE[0] = guard_language(Path(args.repo))
         try:
-            text = HOOKS[args.event](Path(args.repo), event if isinstance(event, dict) else {})
+            if not args.spare and not args.from_plugin and plugin_runs_hook(
+                    Path(args.repo), str(event.get("hook_event_name") or ""), args.event):
+                return 0
+            if args.event == "guard" and not args.spare:
+                refresh_guard_spare()
+            text = HOOKS[args.event](Path(args.repo), event)
         except Exception as exc:
-            text = f"bundle.py hook {args.event} failed: {exc}" if args.event not in ("prompt", "guard", "redact", "delegate") else ""
+            why = (str(exc).strip().splitlines() or [""])[0][:160]
+            text = f"bundle.py hook {args.event} failed ({type(exc).__name__}: {why}); the full checks: " \
+                   f"{hook_full_command(args.event)}" if args.event not in ("prompt", "guard", "redact", "delegate") else ""
+            if args.event == "stop":
+                text = json.dumps({"systemMessage": text})
             if args.event == "redact":
                 text = _withheld(event.get("tool_response") if isinstance(event, dict) else None,
                                  f"the redaction failed ({type(exc).__name__})")
@@ -11520,7 +12118,7 @@ def _run(args: argparse.Namespace) -> int:
                 print(f"bundle.py hook guard failed: {exc}", file=sys.stderr)
                 text = json.dumps({"hookSpecificOutput": {
                     "hookEventName": "PreToolUse", "permissionDecision": "ask",
-                    "permissionDecisionReason": f"guard: it could not run ({type(exc).__name__}); the owner decides"}})
+                    "permissionDecisionReason": "guard: " + guard_text("crashed", error=type(exc).__name__)}})
         out = hook_output(args.event, text)
         if out:
             print(out)
@@ -11570,7 +12168,7 @@ def _run(args: argparse.Namespace) -> int:
             print(f"  ? {doc} changed with {other} {n} times; a rule to add? (never added by this)")
         return 0
     if args.command == "count":
-        files = [Path(f) for f in args.files] or [carrier_log(OWN_REPO)]
+        files = [Path(f) for f in args.files] or [p for p in carrier_logs(OWN_REPO) if p.is_file()]
         hits, repeats = count_report(args.symptom, files)
         for hit in hits:
             print(f"  {'=' if hit in repeats else ' '} {hit.file}:{hit.line}  {hit.where}"

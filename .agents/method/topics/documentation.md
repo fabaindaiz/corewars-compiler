@@ -60,6 +60,21 @@ with the document's full authority.
    place it got stuck. The example test keeps the examples true; only the newcomer finds what the text
    leaves unsaid, and both are needed.
 
+## An explainer page, read once by a newcomer
+
+A page that introduces a project to someone who has never used it borrows the slide rules
+(`talk-slides.md`), because it is read the way a talk is heard: once, in order.
+
+- **Each section's title is a claim** a reader could repeat, in sentence case, never a topic label.
+- **Evidence before bullets**: a figure, a number beside its caveat, a table or a drawn chain of steps,
+  then the prose. Lists hold two to four items; a longer one becomes a table or a chain.
+- **The main text and its examples are apart**: the text says what the piece is in a few sentences; the
+  examples sit in a marked box or a disclosure the reader opens, so the main line reads alone.
+- **One visual motif, repeated** for every flow (the same chain of steps), and the detail behind a
+  disclosure rather than cut.
+- **The project's adopted technical names stay as written** and are defined once in a glossary; a
+  document in Spanish follows the neutral profile in `ui-copy.md`.
+
 ## Editing without changing meaning
 
 The levels — audit, structure, style, copy, mechanics — are in the skill itself, one reviewable change
@@ -68,3 +83,15 @@ the editor's reading of their own work.
 
 The section on checked examples restates, in its own words, rules a repository wrote for itself after a
 newcomer test of its manual; no third-party text is reproduced.
+
+## Sources
+
+Researched 2026-12-09 (`meta/reviews/2026-12-09-topic-sources-design.md`, `-practice.md` in the home);
+each rule is sourced, a carriers' practice, or marked to verify.
+
+- *Diátaxis* (diataxis.fr): documentation organised by the reader's need. **Partly sourced:** naming the readers.
+- Write the Docs, *Docs as code*: documentation reviewed and tested like code. **Partly sourced:** every claim
+  carries its check.
+- Python documentation, `doctest`: examples run and their output compared. **Sourced:** every example executed.
+- **Carriers' practice, no source found:** entry points and critical places, no value the code states, the drift
+  steps, reproducible quoted numbers, the newcomer test, the meaning fingerprint.

@@ -66,3 +66,17 @@ else anyway? This is usually available and usually an improvement. (b) **Tighten
 what was already there. (c) **Raise the limit** — never silently, never as part of unrelated work. And
 if the honest answer is that the file needs splitting, **say so and leave it**: that is a structural
 decision, and mid-feature is the worst possible moment to take it unasked.
+
+## Sources
+
+Researched 2026-12-09 (`meta/reviews/2026-12-09-topic-sources-design.md`, `-practice.md` in the home);
+each rule is sourced, a carriers' practice, or marked to verify.
+
+- reproducible-builds.org, *Definition*; Bazel, *Hermeticity*: the same inputs give the same output, isolated from
+  the host, tied to a commit. **Sourced:** a verdict depends on where it was produced; trees built from a fixed
+  commit.
+- Fowler, "Continuous Integration": a self-testing build (headings read). **Partly sourced:** the gate on every
+  intermediate tree.
+- The Twelve-Factor App, *Config* and *Dev/prod parity*: background to the mechanism only.
+- **Carriers' practice, no source found:** formatting, generated churn, anchored scripted edits, the gate's own
+  limits.

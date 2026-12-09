@@ -79,7 +79,11 @@ assistant's question tool when there is one, with previews for visual options.
 - After a long run of accepted recommendations, name the riskiest of them for a second look. **Expect that
   run.** Counted over five rounds in one owner's repositories, the human took the recommended option in
   all but about two of some fifty decisions, and every correction arrived through their free text or
-  through a fact a later clean-context pass brought back — never by choosing another option. A high
+  through a fact a later clean-context pass brought back — never by choosing another option. **The rate depends
+  on the kind of decision** (`p-5fef1124e1`): in another carrier's five rounds on the owner's own product model
+  (permissions, groups, login), the owner chose another option about one time in seven and answered several
+  without an option, several times the rate on conventions and technical defaults; expect more rejections there,
+  and give those decisions the fuller case. A high
   acceptance rate is **not** evidence that each row was examined, and it is **not** evidence that it was
   not: accepting a correct recommendation is what appropriate reliance looks like. So the remedy is not
   to ask less. It is to make the recommendation cheap to check — the concrete case at the same fidelity,

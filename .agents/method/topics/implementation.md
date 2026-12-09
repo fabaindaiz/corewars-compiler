@@ -69,3 +69,17 @@ is that ladder applied to one change.
     both put old and new side by side. The change is safe only if each version tolerates the other.
 11. **Report which checks ran and what each showed**, as the index asks, naming the ones seen
     red. A card read but not checked is an opinion that happened to be nearby.
+
+## Sources
+
+Researched 2026-12-09 (`meta/reviews/2026-12-09-topic-sources-design.md`, `-practice.md` in the home);
+each rule is sourced, a carriers' practice, or marked to verify.
+
+- Fowler, "The Practical Test Pyramid": contract tests keep a double honest. **Sourced:** a double given the
+  real dependency's refusals.
+- Petrovic and Ivankovic, "State of Mutation Testing at Google": inserted faults measure a suite. **Sourced:**
+  plant the defect and watch the check turn red; a guard deletable with no red test.
+- Fowler, "Parallel Change": expand, migrate, contract. **Sourced:** two versions running at once.
+- To verify before relying on: Beck, *Test-Driven Development: By Example*, for writing the check first.
+- **The home's and carriers' practice, no source found:** the enforcement ladder, the second path, the superset,
+  bulk tools one run at a time, the report of checks.

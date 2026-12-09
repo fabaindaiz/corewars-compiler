@@ -1,5 +1,5 @@
 ---
-# Installed by bundle.py install-skills from the bundle's base and the LOCAL.md beside it; edit LOCAL.md, never this file; sha256 6eebba39bd626471
+# Installed by bundle.py install-skills from the bundle's base and the LOCAL.md beside it; edit LOCAL.md, never this file; sha256 ede53c63456300b8
 name: next
 description: Use when the user asks what to do now or next, where the session stands, or which of the method's processes fits, in any language, or types /next. Not when the task is already named.
 allowed-tools: Bash, Read, Grep, Glob
@@ -24,7 +24,8 @@ done, `next` runs as below; a process in course that is not a plan (a decision w
 - **git**: the branch, its upstream (commits not pushed, behind), uncommitted changes and whose they are, a
   merge or rebase in progress. Do not fetch.
 - **The hand-off**: the roadmap's *Where we are* or the repository's equivalent, and the last entry of the
-  session log (`carrier.toml`'s `log`, by default `.claude/logs/agent-changelog.md`). Where there is none,
+  session log (`carrier.toml`'s `log`, by default `.claude/logs/agent-changelog.md`, or this machine's store when it
+  says `log_store = "machine"`; on another machine, the hand-off's summary of it). Where there is none,
   say so and use git and the root file's map.
 - **The checks that take seconds**: `bundle.py verify` and `install-skills --check`. Skip a slower one and say so.
 - **This conversation**: a process in course (a decision walk, a plan being run) and the actions the user

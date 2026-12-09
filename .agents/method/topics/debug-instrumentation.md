@@ -53,3 +53,14 @@ and how a document's central conclusion stands until the first measurement rever
 
 Restates, in its own words, the debugging practices several repositories wrote for themselves and the
 measurement lessons they recorded; no third-party text is reproduced.
+
+## Sources
+
+Researched 2026-12-09 (`meta/reviews/2026-12-09-topic-sources-design.md`, `-practice.md` in the home);
+each rule is sourced, a carriers' practice, or marked to verify.
+
+- Android Developers, *Macrobenchmark overview*: measure a non-debuggable build close to release. **Sourced:**
+  measure the release build.
+- To verify before relying on: Zeller, *Why Programs Fail*, and Agans, *Debugging*, for observing before
+  reasoning; the platform's run-time log switch.
+- **Carriers' practice, no source found:** the other rules.

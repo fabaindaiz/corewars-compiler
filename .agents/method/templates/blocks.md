@@ -21,6 +21,18 @@ once that enforcer has been seen to refuse.
 | A read of a secret | deny `Read(./.env)` and the like, the user settings; the guard hook for other spellings | intended | the agent never reads a credential | the sandbox's `denyRead` (mode b) | owner |
 | An upload from the disk, a download piped to a shell | the guard hook | intended | no outbound channel for a secret | the sandbox's `allowedDomains` (mode b) | — |
 
+## What each settings layer holds
+
+One owner, three layers (`d-5ed7e8-ce1ea5`); `bundle.py verify` warns on an empty local file, a project key repeating
+the user layer's with the same value, and a `bundle.py hook` the project wires for an event the enabled `ag-core`
+plugin wires too.
+
+| Layer | Holds | Not there |
+|---|---|---|
+| User, `~/.claude/settings.json` | the owner's preferences across repositories: the model, `attribution`, the sandbox, the denies of secrets, the plugins enabled | what one repository needs |
+| Project, `.claude/settings.json`, committed | what every clone needs: the hook wiring the plugin does not give, the guard's denies and asks, the gate's allows | a key the user layer already holds; a hook the plugin wires |
+| Local, `.claude/settings.local.json`, never committed | this machine's entries and temporary ones only | anything every clone needs; the file itself, once empty |
+
 ## Two modes
 
 **(a) The main mode: the sandbox off, the guard hook on.** The guard parses every Bash command and refuses the acts

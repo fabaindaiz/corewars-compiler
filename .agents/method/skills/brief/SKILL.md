@@ -73,8 +73,9 @@ it — and `bundle.py now --write --delegates` keeps that row where a compaction
 
 1. **Run the repository's gate** and show its output unfiltered. A red gate is handed off red and
    named as red; it is never hidden, filtered or explained away.
-2. **Commit** under the repository's own commit rule, chained on the gate
-   (`<gate> && git commit …`), on a branch and never on the main one. Uncommitted work that is not
+2. **Commit** under the repository's own commit rule, chained on the gate's
+   tier for the moment (`<gate> && git commit …`, or a pre-commit hook that runs it, never both; the full gate
+   at an integration point such as this hand-off, `prompt-context.md` §21.3), on a branch and never on the main one. Uncommitted work that is not
    this session's goes in only if the user says so, in a commit of its own, as they left it.
 3. **Push the branch** as a command of its own, after the gate has printed. Never chained to a
    check, a commit or an edit: a host may refuse a command whole for one part of it, and then

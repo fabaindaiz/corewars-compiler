@@ -1157,8 +1157,26 @@ first line of the report and goes into a batch with a named owner, because it
 fails almost entirely on its first real run and always for the same handful of
 reasons. Two written rules of one repository can contradict each other and the
 agent will obey one of them without saying which: when a prohibition is added,
-reconcile the rule it collides with in the same change. **Check:** the gate
-passes from a clean copy of the index, not only from the working tree.
+reconcile the rule it collides with in the same change. A commit, a push or a
+merge is reported done only after reading back the state it claims (the new
+commit's hash, the remote's ref), never from the command having returned: a step
+that depends on a check is chained with `&&` and nothing after it with `;`, which
+prints the old state after a failed check and reads as success. The fast checks
+of the files touched (their type check, their tests) run before the full gate,
+so minutes of gate are not spent finding what seconds would have; and a gate
+whose duration varies with the machine runs in the background from the start
+with no fixed limit and is waited for, never cut halfway and reported stuck
+(`p-7421594805`). **The gate runs in two tiers** (`p-da0fe5a469`, `p-7e2137df82`):
+per task, the fast tier — the task's own tests, the type check and the fast static
+checks, seconds in all; the full gate — every test and slow check — only at an
+integration point: the end of a milestone or a batch, a merge, a release, a push of
+the default branch, the close of a session. A pre-commit hook carries the fast tier
+and pre-push and pre-merge-commit the full one, so a commit is chained on the fast
+tier, or the pre-commit hook runs it, never both; where a repository keeps its full
+gate in pre-commit, commits follow integration points rather than tasks. A full
+gate that fails at an integration point stops the run, as before. **Check:** the
+gate passes from a clean copy of the index, not only from the working tree, and the
+report quotes the hash it read back.
 
 #### 21.4 Review
 
@@ -1418,7 +1436,7 @@ CLAUDE.md                        the bridge: `@AGENTS.md`      one line, for Cla
 <area>/CLAUDE.md                 local depth                   on demand, when reading there
 .claude/skills/<name>/SKILL.md   procedures                    on demand, by description
 .claude/settings.json            permissions, env, hooks       always active
-.claude/logs/agent-changelog.md  what changed and why          written every session (`log` may name another)
+.claude/logs/agent-changelog.md  what changed and why          written every session (`log` may name another; `log_store` keeps it on the machine)
 docs/decisions.md                every decision + enforcer     read when a rule is questioned
 docs/references.md               external research, annotated  read before touching that area
 docs/roadmap.md                  collisions and progress       read before starting something new
@@ -1633,6 +1651,11 @@ directory is how the repo explains itself — it belongs to the team.
 
 A repository that keeps it elsewhere names the path in `carrier.toml` (`log`), and
 `bundle.py new entry` and `count` read it there. The log belongs to no assistant.
+With `log_store = "machine"` in `carrier.toml`, new entries go to this machine's store,
+outside every repository (the agent-guides configuration folder, one folder per carrier
+id), so no branch commits the log and parallel branches never meet in it; the old log
+stays as read-only history, and `count`, `close` and `prune` read both. What another
+machine needs of the last entry travels in the roadmap's hand-off.
 
 ```markdown
 ## YYYY-MM-DD · s-<repo6>-<content6> — <one-line title>
@@ -2384,9 +2407,10 @@ whole limit asleep. Keep the machine awake for a long run (on mains power, lid
 open, a keep-awake held), or attend it.
 
 - **A gate under the foreground ceiling** runs in the foreground, with a timeout
-  above its usual time. **A longer one**, *for the main session*, runs in the
-  background with a timeout of about three times its usual time, ending the turn
-  until notified; never a sleep loop, and printing progress resets nothing.
+  above its usual time. **A longer one, or one whose duration varies**, *for the
+  main session*, runs in the background with no fixed limit and is waited for,
+  ending the turn until notified: a limit would cut a check that was still
+  answering. Never a sleep loop, and printing progress resets nothing.
   **For a delegate this is the wrong default**: its report is its final message, so
   ending its turn ends the task, and a wait on a watcher is what a stall watchdog
   cuts. A delegate splits the run into pieces that each fit under the foreground

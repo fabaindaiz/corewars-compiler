@@ -30,6 +30,12 @@ left. A line marked
 first: a refusal stays refused unless the release changed its reason. Where this repository's log already records
 the triage of these versions, cite it and go on.
 
+**Every change is attempted, without exception.** Each change the release brings for this repository (its hook
+wiring and limits, the settings it writes, the rules it rewrites, each changelog entry) is applied or put to the
+owner; none is skipped because it looks small, risky or already handled. The repository may refuse one: the refusal
+goes in `declined` or `adapted` with its reason, and the report names it. A change neither applied nor refused is a
+defect of the activation, not a choice.
+
 ## 3. Ask only what is the owner's
 
 Apply every verdict that is reversible and invisible to a person using the repository's product. Gather the rest
