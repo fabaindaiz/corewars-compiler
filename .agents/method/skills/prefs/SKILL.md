@@ -7,8 +7,8 @@ allowed-tools: Bash, AskUserQuestion
 
 # Prefs
 
-Three categories at most (`d-5ed7e8-3e4701`, the owner's word of 2026-12-07). The owner's language preferences are asked once, stored, and changed with one command, so no session has to guess
-them and no instruction file has to name a language (`d-5ed7e8-3e4701`, `d-5ed7e8-ddf99b`).
+Three categories at most (`d-5ed7e8-7e9c76`, the owner's word of 2026-12-07). The owner's language preferences are asked once, stored, and changed with one command, so no session has to guess
+them and no instruction file has to name a language (`d-5ed7e8-7e9c76`).
 
 | Key | What | Stored |
 |---|---|---|
@@ -34,7 +34,7 @@ it says, as it says it.
 
 Which wins when a repository's root instruction file names a language too: for **documentation**, the
 repository's rule, since the documents are the repository's; for **conversation** and **questions**, the stored
-preference, since they are the person's and the newest word they gave (`d-5ed7e8-98b4ee`). Say so when they
+preference, since they are the person's and the newest word they gave (`d-5ed7e8-7e9c76`). Say so when they
 differ, and change neither. Where the repository states its documentation's language and `carrier.toml` has no
 `[language]`, write it there (`prefs set documentation`) rather than asking.
 

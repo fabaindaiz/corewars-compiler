@@ -28,8 +28,22 @@ header that marks it as a proposal and says where it comes from, as a patch name
 
 The body is the claim in one paragraph, **without a single project noun**, then `## Evidence` (for
 an experiment, `## Result`): the occurrence, generalised under principle 20
-(`../method/prompt-context.md`), and the literature consulted. What each field must carry to be
+(`../method/prompt-context.md`), and the literature consulted. A harvest's proposal ends its evidence with
+three paragraphs: **Why it was not applied** where it was learned, **Older rules that contradicted it** (the
+carrier's or the method's, or none), and **What the method could do** so carriers adopt it (`d-5ed7e8-066a00`,
+`../method/prompt-harvest.md` step 2). What each field must carry to be
 admitted is `../knowledge/README.md`, *What a candidate carries*.
+
+## A whole guide
+
+A guide this repository wrote for a task many repositories share (interface text, visual design, a
+manual, delegated implementers) travels as one proposal, never as the file: `--kind method --target <slug>
+--topic <slug>`, the slug naming the topic document it would become or extend (`method/topics/`), with
+`action` `new` or `extends`. The claim names the task and why an agent does it badly alone; the evidence
+holds the general rules, about a dozen at most, each one sentence and its reason, paraphrased with no
+project noun, and the guide's path in this repository. What the guide took from a third-party page is
+marked `ideas only: <the source>` and carries the idea, never its wording. A guide copied from another of
+the same owner's repositories is the same occurrence, so `lacks` says `a second occurrence`.
 
 ## How it travels, and how it leaves
 

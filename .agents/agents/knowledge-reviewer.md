@@ -13,7 +13,7 @@ edit the author's tree.
 Reads:
 
 Nothing but this definition. The router brings what a review needs, card by card; the index is read only
-where it declines (`d-5ed7e8-3f3016`).
+where it declines (`d-5ed7e8-bb7148`).
 
 1. **List what the change does**, from the diff you were given: what it adds, stores, retries,
    sends, deletes, derives, exposes, or claims to verify.

@@ -708,7 +708,9 @@ summary is not a store*. A formatter on a dirty tree, generated churn, a
 scripted edit across files, a commit split or the gate's own limit →
 [`topics/environment.md`](topics/environment.md). A change to behaviour about
 to be written, or just written →
-[`topics/implementation.md`](topics/implementation.md). Closing the session →
+[`topics/implementation.md`](topics/implementation.md). A symptom from a device
+or build you cannot watch →
+[`topics/debug-instrumentation.md`](topics/debug-instrumentation.md). Closing the session →
 the `close` skill.
 
 ---

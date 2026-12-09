@@ -37,6 +37,7 @@ named), then install with `--force`.
 
 | Skill | When |
 |---|---|
+| `activate` | a release arrived in `.agents/` and is not yet in use, offered by the session start while `activated` is behind: `bundle.py activate` runs what needs no judgement, then each change is triaged and only the owner's questions asked, in one message |
 | `close` | closing a session, a phase, or a hand-off to another machine; offered in one question before a push or deploy that ends a plan |
 | `next` | the user asks what to do now or next, or which process fits: what was read, three actions with cost and why now, one question; the processes and how to start each are in `../guide.md` |
 | `prefs` | the owner's language preferences shown or changed: the conversation's and the questions' per machine, the documentation's per repository (`bundle.py prefs`); asked once when none is stored |
@@ -46,6 +47,7 @@ named), then install with `--force`.
 | `lanes` | the user asks to split work between parallel agents: the split proposed by disjoint file sets, each lane priced, the declaration written that `close` checks |
 | `brief` | work leaves this session: a prompt or context for another agent, machine or repository; a hand-off of unfinished work; or shipping what is finished. One question first — is it finished, and what proves it. `close` is preferred whenever the session is actually ending |
 | `user-walk` | before building a user-facing flow: the ideal path, then every delay, interruption, setback, failure and misuse, as failing tests; and a batch of observations from real use |
+| `design` | interface text, colour and layout, accessibility or slides written or changed: the repository's own rules first, then only the topic documents the task touches (`ui-copy`, `visual-design`, `accessibility`, `talk-slides`), each rule made a check before the edit |
 
 ## Skills from elsewhere, and the moment each fits
 

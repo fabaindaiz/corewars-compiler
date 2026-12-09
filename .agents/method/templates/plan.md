@@ -31,6 +31,10 @@ Note: <what that gives the owner, and what comes after it>.
 
 - **<id>** · <what the owner can try> · <done | running | waiting | blocked> — <what is done, what is left, its estimate>.
 
+<!-- Each milestone closes with a review in a fresh context; its findings are fixed test-first and another round runs on the
+fixes until no important finding is left. The rounds go in the *Rounds* column of the tasks that reached it, and each
+finding gets a destination in the session's *Findings* table (the `close` skill). -->
+
 ## Running now
 
 ### <Lane A · its subject>
@@ -56,8 +60,15 @@ A gate discovered by walking into it is a gate that was not declared, and the ru
 
 ## Tasks: <group>
 
-| # | Task | State | Milestone | Est. (min) | Actual (min) | Est. (ktok) | Actual (ktok) | Rounds |
-|---|---|---|---|---|---|---|---|---|
-| 1 | <task> | <done | running | waiting | blocked> | <id> | <minutes> | <once landed> | <tokens> | <once landed> | <review rounds> |
+| # | Task | State | Waits on | Milestone | Est. (min) | Actual (min) | Est. (ktok) | Actual (ktok) | Rounds |
+|---|---|---|---|---|---|---|---|---|---|
+| 1 | <task> | <done | running | waiting | blocked> | <task numbers, or the owner's gate it waits on, or —> | <id> | <minutes> | <once landed> | <tokens> | <once landed> | <review rounds> |
+
+<!-- *Waits on* names, for each waiting or blocked task, the tasks (`2, 3`) or the owner's gate it waits on: a short
+"continue" reads it to classify every task as done, ready or blocked, and `plan page` lists a task whose named tasks
+are all done as ready to launch, and refuses a waiting task that names nothing. -->
 
 Calibration: <the ratio the earlier plans measured, actual over estimate, or "uncalibrated">.
+
+An unattended run writes an actual it may not yet record as `pending: <start>..<end>` (the task's first and
+last commit, or the delegate's id), and asks the consents for all of them in its final message.

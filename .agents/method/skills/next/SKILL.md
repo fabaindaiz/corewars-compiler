@@ -9,7 +9,15 @@ allowed-tools: Bash, Read, Grep, Glob
 
 A session that asks what to do next needs a choice it can make in one look, not the roadmap read back. So
 the answer is three actions, each tied to a fact just read, and one question; the rest waits behind
-*review more*. Nothing runs until the user chooses.
+*review more*. Outside §0, nothing runs until the user chooses.
+
+## 0. A bare "continue" on a plan in course
+
+A short "continue" with no task named, in any language (continue, go on, continúa, sigue, dale), when a plan in
+course has open tasks, is not a request for three options: it is the user's request to run that plan unattended,
+within its declared gates (p-2787bdee2a). Hand it to the `plan` skill's §5 at once, saying in one line which plan
+and where it stands; the gates and the one batch of questions stay as §5 says. With no plan in course, or every task
+done, `next` runs as below; a process in course that is not a plan (a decision walk) continues where it stood.
 
 ## 1. Read, in seconds
 

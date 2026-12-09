@@ -5,6 +5,20 @@ other; this file is how one warns the next. Write what went wrong and what was l
 what worked. Each entry's id comes from `python3 .agents/tools/bundle.py id s "<title>"`. The format
 reference is at the end of this file: insert new entries directly below this paragraph.
 
+## 2026-12-08 · s-7d2612-5cef9c — agent-guides 0.0.44
+
+**What.** The bundle in `.agents/` moved from 0.0.43 to 0.0.44, spliced from the home's tag onto the 0.0.43 branch (itself stacked on 0.0.42), so this carry brings 0.0.42 to 0.0.44 into `main` at once; `install-skills` refreshed the eight installed skills the release changed. `.claude/settings.json` gains the `attribution` setting (empty `commit` and `pr`, `sessionUrl: false`), which `check-local` found missing. What a session here does differently: the next session offers to activate 0.0.44 (`bundle.py activate`, the new `activate` skill), which installs the new skills (`activate`, `design`) and wires the bundle's hooks beside this repository's own; meanwhile the machine's `ag-core` plugin runs them. `verify` and `check-local` now warn of rules kept from an older release; `bundle.py secret` handles secrets without printing them; the delegate ceiling is enforced at launch. `proposals --prune` removed 0 proposals.
+
+**Areas.** `.agents/`, `.claude/skills/`, `.claude/settings.json`.
+
+**Why.** The home cut 0.0.44 and the owner chose to carry it once, merging the unmerged 0.0.42 and 0.0.43 branches with it.
+
+**What went wrong.** Rewriting the two older-release rules `verify` warns about (`AGENTS.md` §Committing, "nothing is committed unless the user asks", and the structural-change line) was refused by the agent's permission classifier, so they were left as they are.
+
+**What was left undone.** Those two rules, to be rewritten to the 0.0.44 boundary with the owner's word in a session here; no `[red_check]` in `carrier.toml` (`check-local` warns).
+
+**Measured.** `bundle.py verify`: 0.0.44 verified; the gate, `make check`: exit 0 (`check-tools` in the worktree; `check-ocaml` under the main checkout's opam switch with `DUNE_ROOT` set to the worktree, since dune otherwise finds the outer project; the execute group does not run on this platform).
+
 ## 2026-12-07 · s-7d2612-a4f185 — agent-guides 0.0.42 to 0.0.43
 
 **What.** The bundle in `.agents/` moved from 0.0.42 to 0.0.43, spliced from the home onto the 0.0.42 branch (not yet merged). What a session here does differently: the agent may push `main` itself, after the gate, the trailers and the privacy check, unless this repository's own rule keeps that push for the owner (the repository's own rule wins here); the guard, where it is wired, passes a plain push to `main`, asks before a forced one, a `--mirror`, a deletion of the remote `main` or a remote's `mirror`/`push` setting, and refuses it on a machine whose preferences hold `push_main = "owner"` (`bundle.py prefs`). The guard also reads comments, escapes, ANSI-C quotes and continued lines as bash does.

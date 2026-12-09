@@ -5,7 +5,7 @@ A topic document: a mechanism, its recipes and the cards that carry it, read **a
 and never by default. The `docs` skill names it; nothing else loads it.
 
 Load it when a document is being written, refreshed or edited: a system's documentation, a README, a
-guide, a specification, a runbook, release notes.
+guide, a manual or tutorial with examples, a specification, a runbook, release notes.
 
 **The mechanism.** A document is a *derived copy* of something that keeps moving — the code, the
 configuration, the decisions. The moment it is written it begins to go stale, and nothing in it
@@ -39,8 +39,32 @@ being true.
    dead ones; what is wrong is removed, not annotated.
 3. **Say what changed and when** where the document is one a reader may hold an older copy of.
 
+## A manual whose examples are checked
+
+A tutorial, cookbook or user manual teaches by example, and a wrong example teaches the wrong thing
+with the document's full authority.
+
+1. **Every example is executed by a test** that pairs each source block with its output block. Output
+   is never written by hand, and never filled by a pattern that can span two blocks: it pairs outputs
+   with the wrong programs.
+2. **A number quoted from a run is reproducible**: it carries its seed or fixed input, and comes from
+   running exactly the example the text shows, never a twin that should behave the same.
+3. **A tool's output is decoded once**, the first time it appears: which line, column or figure is which.
+4. **A concept is defined before it is used**; a primer chapter serves the newcomer, and the expert
+   skips it.
+5. **A default is stated where it first matters** — a relative path, a case rule, an exit status.
+6. **A warning whose obvious fix is wrong says so beside it**, and an expectation that cannot hold says
+   why before a reader takes it for a defect.
+7. **Every internal link is checked against the target's anchors** before publishing.
+8. **Run a newcomer test**: a fresh agent follows the document in a scratch directory and reports each
+   place it got stuck. The example test keeps the examples true; only the newcomer finds what the text
+   leaves unsaid, and both are needed.
+
 ## Editing without changing meaning
 
 The levels — audit, structure, style, copy, mechanics — are in the skill itself, one reviewable change
 per level. What carries meaning is compared by `bundle.py docs fingerprint` before and after, never by
 the editor's reading of their own work.
+
+The section on checked examples restates, in its own words, rules a repository wrote for itself after a
+newcomer test of its manual; no third-party text is reproduced.

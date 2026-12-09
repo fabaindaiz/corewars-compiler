@@ -77,9 +77,9 @@ waits for the next release.
 **Unattended run (no one to answer).** Say so first, take every proposed default, and write each one taken
 as `unattended: <question> -> <default>` at the head of the report and in the log entry. Never take a choice
 that needs the human's yes: a privacy warning or allowance, step 3's candidate list, a delete outside an
-approved table, a merge or push. Record it as pending and leave it unwritten. Stop rules still stop.
+approved table. Record it as pending and leave it unwritten. Stop rules still stop. A merge and a push wait for a review, not for a person: once the gate passes and the repository's review protocol has read the run's work, they follow the close's step 9, with its exceptions kept (a forced push, a repository's own rule, the owner's settings, `push_main = "owner"`), as `d-5ed7e8-066a00` rules.
 **It does commit**, under this repository's own rules, what the run itself wrote — the log entry, the frontier,
-the proposals it was allowed to write — and nothing else; a merge and a push still wait. A run that leaves its
+the proposals it was allowed to write — and nothing else; a merge and a push wait for that review. A run that leaves its
 own writing uncommitted leaves the next session to guess whether it finished.
 
 ~~~text
@@ -202,7 +202,12 @@ session without being told: the uncommitted diff is their work.
    entry and its commits) is nothing to harvest: say so, move the frontier, and write no proposal. Not what the records summarise, but them: the root
    instruction file, the area rules, the decisions log and its evidence (never the private folder), the changelog in full (it
    holds the discarded alternatives and the numbers), the roadmap, the audit script's comments, and
-   the commit messages of the period. With several repositories open, one read-only agent per
+   the commit messages of the period. **Read the default branch, not only the checkout**: where the
+   checkout is another branch, read the default branch's files with `git show <branch>:<path>`. **List the
+   repository's guide-like documents** — a guide under `docs/`, a design system or tokens file, a copy or
+   style guide, a slide or manual convention, the skills and rules the repository wrote itself — and
+   propose the general part of each that changed in the period, or that no harvest has read, as a whole
+   guide (`proposals/README.md`, *A whole guide*). With several repositories open, one read-only agent per
    repository is cheap and keeps the reading from crowding out the judgement. What
    `bundle.py proposals` already lists is not proposed again; the tool refuses the same learning twice.
    **Then read what was said and never recorded**, privacy-filtered as it is read: the human's
@@ -226,7 +231,12 @@ session without being told: the uncommitted diff is their work.
    and only then propose into the carrier. **Generalise before it is written** (`prompt-context.md`, principle 20). **Consult the
    literature before writing anything**, and check each citation against its source: an established
    result is cited with what it contributes, a contradicting one kills or narrows the candidate, and
-   nothing found is written as "none known".
+   nothing found is written as "none known". **Each proposal explains its gap** (`d-5ed7e8-066a00`): its evidence
+   ends with three paragraphs, *Why it was not applied* in this repository, *Older rules that contradicted it*
+   (this repository's or the method's own, or none) and *What the method could do* so carriers adopt it; a
+   proposal without its *why not* reads as a new idea, and the home cannot tell a missing rule from one that
+   exists and does not reach carriers. The report and the log entry then name the **root causes** these
+   paragraphs share.
 3. **Show the candidate list before writing it, in one message**, and let the human pick. Where this
    repository's pass is a delegated agent with no human on the other end, the list goes back in its
    report and the proposals wait for the session that can show it; its refusals wait too, named in the

@@ -46,7 +46,10 @@ own tool, never by this one.
                                                                 a named question answered already generalised, over
                                                                 this machine's own sessions; `--raw` the exact counts
                                                                 for the owner alone; without `--approve` nothing is
-                                                                written and the refusal is said aloud
+                                                                written and the refusal is said aloud; `context` the
+                                                                per-turn inventory over every carrier's transcripts
+    python3 .agents/tools/bundle.py schedule --install|--remove|--status   the daily plugin update on this machine
+                                                                (launchd or cron), outside every repository
     python3 .agents/tools/bundle.py spec FILE [--decisions LOG] [--plan PLAN]   a spec's requirements: each decided,
                                                                 with a scenario, nothing open; --plan: each one cited
     python3 .agents/tools/bundle.py docs fingerprint OLD NEW | --rev REV FILE   what carries meaning, kept by an edit
@@ -61,9 +64,18 @@ own tool, never by this one.
     python3 .agents/tools/bundle.py proposals [--prune | --pack FILE | --from-outbox]
                                                                 list them and what the home received; remove
                                                                 the received; pack them; convert the old outbox
+    python3 .agents/tools/bundle.py activate [--done]           a release received, brought into use: skills, agents,
+                                                                proposals pruned, hooks; prints the triage left; the
+                                                                session start offers it while `activated` is behind
     python3 .agents/tools/bundle.py install-skills [NAME...] [--check] [--force]
                                                                 the bundle's skills, each merged with the
                                                                 carrier's LOCAL.md, into .claude/skills/
+    python3 .agents/tools/bundle.py secret keys|ask|rm|mv SOURCE [KEY [NEW]]
+    python3 .agents/tools/bundle.py secret run SOURCE... -- CMD...
+                                                                a secret used, never seen: SOURCE is
+                                                                keychain:SERVICE or a dotenv file; keys and whether
+                                                                set, a hidden dialog for a value, CMD run with the
+                                                                values in its environment alone; never a value
     python3 .agents/tools/bundle.py new entry TITLE... [--write] a changelog entry skeleton with its minted id
     python3 .agents/tools/bundle.py docs-drift --range BASE..HEAD   documents a change left stale (also --staged,
                                                                 --map, --refs, --report --since 7d); docs-map.toml
@@ -104,6 +116,8 @@ import io
 import json
 import math
 import os
+import platform
+import plistlib
 import posixpath
 import re
 import secrets
@@ -1423,6 +1437,31 @@ RECORD_DEFINITION = re.compile(r"^\s*\|\s*([dis]-[0-9a-f]{6}-[0-9a-f]{3,6})\s*\|
                               r"|^\s*[-*]\s+\**`([dis]-[0-9a-f]{6}-[0-9a-f]{3,6})`\**\s*·")
 
 
+RETIRED_DECISIONS = "archive/decisions-retired.md"
+
+
+def retired_decisions(log: Path) -> Path | None:
+    """The archive of decisions retired from `log` (`archive/decisions-retired.md` beside it), if it exists.
+
+    `d-5ed7e8-cc81a0`: a row that leaves a decisions log keeps one line there, so every citation of it still
+    resolves; the archive is read whenever its log is, by `ids`, `decisions` and `close`."""
+    path = log.parent / RETIRED_DECISIONS
+    return path if log.name == "decisions.md" and path.is_file() else None
+
+
+def retired_decision_ids(log: Path) -> dict[str, str]:
+    """{id: where} for every row of `log`'s retired archive, or {} when it keeps none."""
+    archive = retired_decisions(log)
+    if archive is None:
+        return {}
+    found = {}
+    for number, line in enumerate(archive.read_text(encoding="utf-8", errors="replace").split("\n"), 1):
+        definition = RECORD_DEFINITION.match(line)
+        if definition and definition.group(1) and definition.group(1).startswith("d-"):
+            found.setdefault(definition.group(1), f"{archive}:{number}")
+    return found
+
+
 def record_id_check(files: list[Path], carrier: str | None) -> tuple[list[str], list[str], dict[str, int]]:
     """The record ids of some files: what is wrong with them, what is suspect, and how many there are.
 
@@ -1448,7 +1487,9 @@ def record_id_check(files: list[Path], carrier: str | None) -> tuple[list[str], 
     before it was narrowed: over the records, 23 roadmap items and 2 session entries were cited and not
     defined — the items because the method removes a *Done* item one release after it ships, the entries
     because they are defined in the log; neither is a defect, and reporting them would have added 25 lines
-    to every close. A dangling citation of a removed item is a separate question, not this one.
+    to every close. A dangling citation of a removed item is a separate question, not this one. A decisions log
+    among the files brings its retired archive (`retired_decisions`), so a decision that left the log still
+    resolves, and a live row reusing a retired id is a definition written twice.
 
     Returns:
         (errors: duplicates and malformed ids, warnings: another carrier's prefix, an undefined citation of
@@ -1460,7 +1501,9 @@ def record_id_check(files: list[Path], carrier: str | None) -> tuple[list[str], 
     defined: dict[str, str] = {}
     cited: dict[str, str] = {}
     own = carrier.removeprefix("r-") if carrier else None
-    for path in files:
+    given = {p.resolve() for p in files}
+    archives = [a for a in dict.fromkeys(retired_decisions(p) for p in files) if a and a.resolve() not in given]
+    for path in [*files, *archives]:
         lines = path.read_text(encoding="utf-8", errors="replace").split("\n")
         for number, (line, prose) in enumerate(zip(lines, _prose(lines)), 1):
             if not prose:
@@ -1515,6 +1558,8 @@ DECISION_STATUS = re.compile(
     rf"(?:\s*·\s*(?P<decider>h\d+|agent\s+s-[0-9a-f]{{6}}-[0-9a-f]{{3,6}}|found))?"
     r"(?:\s*·\s*decides:\s*(?P<decides>h\d+))?$")
 SUPERSEDES = re.compile(rf"\bsupersedes\s+({_DECISION_ID})\b")
+IMPLICIT_SUPERSEDES = re.compile(rf"\b(?:replaces|replaced|replacing|reverses|reversed|overrides|overridden|instead of|no longer|drops)\b[^|.;]{{0,40}}?"
+                                 rf"`?(?P<id>{_DECISION_ID})", re.IGNORECASE)
 DEBT_HEADING = "looks deliberate, is not"
 DECISION_COLUMNS = ("Id", "Status", "Decision", "Why", "Enforced in")
 TABLE_SEPARATOR = re.compile(r"^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)*\|?\s*$")
@@ -1638,6 +1683,8 @@ def decision_check(files: list[Path], today: datetime.date | None = None) -> tup
         if not path.is_file():
             raise RefusedError(f"{path}: no such file; give the decisions log this repository keeps (its root file's map names it)")
         rows: dict[str, DecisionRow] = {}
+        retired = retired_decision_ids(path)
+        texts: dict[str, str] = {}
         root = _repo_root(path)
         known = None
         for debt, table in _decision_tables(path):
@@ -1656,9 +1703,13 @@ def decision_check(files: list[Path], today: datetime.date | None = None) -> tup
                 if cells[0] in rows:
                     errors.append(f"{where}: {cells[0]} written twice (first at {rows[cells[0]].where})")
                     continue
+                if cells[0] in retired:
+                    errors.append(f"{where}: {cells[0]} is retired ({retired[cells[0]]}); an id is frozen and never "
+                                  "reused: mint a new one (`bundle.py id d`)")
                 status = DECISION_STATUS.match(re.sub(r"[`*]", "", cells[1]).strip())
                 row = DecisionRow(cells[0], where, status, cells[3], cells[4])
                 rows[row.id] = row
+                texts[row.id] = cells[2] + " " + cells[3]
                 counts["rows"] += 1
                 if status is None:
                     errors.append(f"{where}: {row.id}: status {cells[1]!r} does not read as `<state> <date> · <decider>` "
@@ -1700,14 +1751,16 @@ def decision_check(files: list[Path], today: datetime.date | None = None) -> tup
                 continue
             by = row.status.group("by")
             if by:
-                if by not in rows:
+                if by in retired and by not in rows:
+                    pass
+                elif by not in rows:
                     errors.append(f"{row.where}: {row.id}: superseded by {by}, which this log does not hold")
                 elif f"supersedes {row.id}" not in rows[by].why:
                     errors.append(f"{rows[by].where}: {by}: {row.id} says it is superseded by {by}, "
                                   f"but {by}'s Why does not say `supersedes {row.id}`")
             for old_id in SUPERSEDES.findall(row.why):
                 old = rows.get(old_id)
-                if old is None and f"supersedes {old_id} (removed:" in row.why:
+                if old is None and (f"supersedes {old_id} (removed:" in row.why or old_id in retired):
                     continue
                 if old is None:
                     errors.append(f"{row.where}: {row.id}: supersedes {old_id}, which this log does not hold")
@@ -1723,6 +1776,19 @@ def decision_check(files: list[Path], today: datetime.date | None = None) -> tup
                 if row.state == "accepted" and row.decider.startswith("agent") and old.by_person():
                     errors.append(f"{row.where}: {row.id}: an agent accepted a change to {old_id}, which a person "
                                   f"decided; write it as proposed, for a person to accept")
+        order = list(rows)
+        for row in rows.values():
+            if row.state != "accepted":
+                continue
+            for found in IMPLICIT_SUPERSEDES.finditer(texts.get(row.id, "")):
+                old = rows.get(found.group("id"))
+                if old is None or old.state != "accepted" or order.index(old.id) >= order.index(row.id):
+                    continue
+                if f"superseded in part by {row.id}" in old.why or f"supersedes {old.id}" in row.why:
+                    continue
+                warnings.append(f"{old.where}: {old.id}: {row.id} may replace it (\"{found.group(0).strip()}\"), and "
+                                f"both read accepted: mark it `superseded by {row.id}`, or `superseded in part by "
+                                f"{row.id}: <the clause>` in its Why")
     return errors, warnings, counts
 
 
@@ -2068,7 +2134,8 @@ def dump_frontmatter(data: dict, comment: str | None = None, plain: bool = False
 CARRIER_FILE = "carrier.toml"
 CARRIER_TABLES = ("skills", "red_check", "delegates", "language", "hooks")
 CARRIER_KEYS = ("carrier", "adopted", "upstream", "log", "skills", "surfaces", "harvested_through", "harvested_gaps",
-               "adapted", "declined", "visibility", "private_folder", "lineage", "red_check", "delegates", "thin", "language", "hooks")
+               "adapted", "declined", "visibility", "private_folder", "lineage", "activated", "red_check", "delegates", "thin",
+               "language", "hooks")
 VISIBILITIES = ("public", "private")
 THIN_FILES = ("README.md", "SHA256SUMS", "tools/bundle.py", "proposals/README.md", "proposals/RECEIVED.md",
               "incoming/README.md")
@@ -2138,6 +2205,16 @@ def _strings(value: object) -> bool:
     return isinstance(value, str) or (isinstance(value, list) and all(isinstance(i, str) for i in value))
 
 
+CARRIER_COUNTS = {("delegates", "at_once")}
+
+
+def _table_value(table: str, key: str, value: object) -> bool:
+    """What a carrier file's table may hold under `key`: strings, lists of strings, or a count where one is declared."""
+    if (table, key) in CARRIER_COUNTS and isinstance(value, int) and not isinstance(value, bool):
+        return value >= 0
+    return _strings(value)
+
+
 def dump_carrier(data: dict) -> str:
     """The carrier file's TOML: known keys first in their order, strings and arrays of strings only."""
     lines = ["# This repository's own fields. Carrier-owned: never listed in SHA256SUMS, never written by a release."]
@@ -2153,9 +2230,9 @@ def dump_carrier(data: dict) -> str:
         else:
             raise RefusedError(f"{CARRIER_FILE}: `{key}` must be a string or a list of strings")
     for key, table in tables.items():
-        if not all(isinstance(k, str) and _strings(v) for k, v in table.items()):
+        if not all(isinstance(k, str) and _table_value(key, k, v) for k, v in table.items()):
             raise RefusedError(f"{CARRIER_FILE}: `[{key}]` maps names to strings or lists of strings")
-        lines += ["", f"[{key}]", *[f"{k} = {_toml_str(v)}" if isinstance(v, str)
+        lines += ["", f"[{key}]", *[f"{k} = {_toml_str(v)}" if isinstance(v, str) else f"{k} = {v}" if isinstance(v, int)
                                     else f"{k} = [" + ", ".join(_toml_str(i) for i in v) + "]" for k, v in table.items()]]
     return "\n".join(lines) + "\n"
 
@@ -2170,9 +2247,12 @@ def read_carrier(tree: Path) -> dict | None:
     except tomllib.TOMLDecodeError as error:
         raise RefusedError(f"{path}: not valid TOML ({error})") from error
     bad = [k for k, v in data.items() if not (isinstance(v, str) or (isinstance(v, list) and all(isinstance(i, str) for i in v))
-                                              or (k in CARRIER_TABLES and isinstance(v, dict) and all(_strings(i) for i in v.values())))]
+                                              or (k in CARRIER_TABLES and isinstance(v, dict)
+                                                  and all(_table_value(k, n, i) for n, i in v.items())))]
     if bad:
-        raise RefusedError(f"{path}: {', '.join(bad)} must be strings or lists of strings")
+        counts = ", ".join(f"[{t}] {n}" for t, n in sorted(CARRIER_COUNTS))
+        raise RefusedError(f"{path}: {', '.join(bad)} must be strings or lists of strings (a count, {counts}, may be "
+                           "a whole number: `at_once = 3`)")
     return data
 
 
@@ -2791,7 +2871,7 @@ def record_lineage(tree: Path, today: str | None = None) -> bool:
             print(f"  ! {path}: the lineage array does not close; lineage not recorded", file=sys.stderr)
             return False
         comma = "" if text[last] in ",[" else ","
-        updated = text[: last + 1] + comma + "\n" + entry + text[last + 1 :]
+        updated = text[: last + 1] + comma + "\n" + entry.rstrip("\n") + text[last + 1 :]
     else:
         table = re.search(r"^\[", text, re.MULTILINE)
         cut = table.start() if table else len(text)
@@ -3139,6 +3219,41 @@ def installed_catalogue_problems(repo: Path, skills: object) -> list[str]:
             if ":" not in name and not (repo / ".claude/skills" / name / "SKILL.md").is_file()]
 
 
+def plugin_ref_warnings(repo: Path) -> list[str]:
+    """`p-cece228498`: the release a marketplace ref pins the bundle's plugins to, where it is not the one this carrier
+    holds. A ref is read from this machine's marketplace list (`plugins/known_marketplaces.json` under the host's
+    configuration folder) and from each settings layer's `extraKnownMarketplaces`; one that names no release (a
+    branch, or none) follows the latest tag and is not compared. Nothing is said when no plugin of the bundle is
+    installed, in the home, or when a file does not read."""
+    if _plugin_version() is None:
+        return []
+    tree = repo / ".agents"
+    held = bundle_version(tree) if (tree / "README.md").is_file() else None
+    try:
+        carrier = read_carrier(tree)
+    except RefusedError:
+        carrier = None
+    if not held or (carrier is not None and _is_home(tree, carrier)):
+        return []
+    known = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude") / "plugins/known_marketplaces.json"
+    try:
+        machine = _as_dict(json.loads(known.read_text(encoding="utf-8")))
+    except (OSError, ValueError):
+        machine = {}
+    pins = [("this machine's marketplace list", machine.get(SCHEDULE_MARKETPLACE))]
+    pins += [(shown, _as_dict(data.get("extraKnownMarketplaces")).get(SCHEDULE_MARKETPLACE))
+             for shown, data in _settings_files(repo)]
+    out = []
+    for shown, entry in pins:
+        ref = str(_as_dict(_as_dict(entry).get("source")).get("ref") or "")
+        version = ref[1:] if ref.startswith("v") else ref
+        if SEMVER.match(version) and version != held:
+            out.append(f"the {SCHEDULE_MARKETPLACE} marketplace is pinned to `{ref}` in {shown}, and this repository "
+                       f"holds {held}: the plugins run another release than the carrier's; move the ref with the "
+                       f"update, then `claude plugin marketplace update {SCHEDULE_MARKETPLACE}`")
+    return out
+
+
 def check_local(repo: Path) -> list[str]:
     """Every change to a carrier's bundle that the carrier itself may not make.
 
@@ -3331,6 +3446,166 @@ def attribution_warnings(repo: Path) -> list[str]:
                            f"git config core.hooksPath {folder}")
             break
     return out
+
+
+STALE_RULES = (
+    (re.compile(r"nothing is committed unless|commit only when|commits? (?:only )?when the user asks|"
+                r"commitea(?:r)? solo cuando|solo cuando (?:el usuario|el dueño) lo pida", re.IGNORECASE),
+     "commits wait for the owner's word; the bundle commits on a branch without asking"),
+    (re.compile(r"(?:merge|push)\b[^.\n]{0,60}\bonly when (?:the (?:user|owner) asks|asked)|"
+                r"(?:merge|push)\b[^.\n]{0,60}solo cuando (?:el usuario|el dueño) lo pida", re.IGNORECASE),
+     "the merge or the push of main waits for the owner's word; the bundle merges after the gate and a review, and "
+     "pushes (`push_main = \"owner\"` keeps the push per machine)"),
+    (re.compile(r"only (?:through|by|via) [`']?prompt-update\.md|solo (?:con|por|mediante) [`']?prompt-update\.md",
+                re.IGNORECASE),
+     "an update by pasting `prompt-update.md`; a release is now activated on offer (`activate`)"),
+    (re.compile(r"ask before (?:any |each |every )?structural change|pregunta antes de (?:cualquier |cada |todo )?"
+                r"cambios? estructural", re.IGNORECASE),
+     "every structural change asked first; the bundle asks before what cannot be undone, and decides what can"),
+)
+STALE_FILES = ("CLAUDE.md", "AGENTS.md", "docs/decisions.md", "docs/decisiones.md")
+
+
+
+RECORD_BUDGET_LINES = 600
+CARRIER_RECORDS = ("docs/roadmap.md", "docs/decisions.md", "docs/decisiones.md")
+DONE_AGE_DAYS = 60
+_DONE_HEADING = re.compile(r"^## (?:Done|Hecho|Terminado)[ \t]*\n(.*?)(?=^## |\Z)", re.S | re.M)
+
+
+@dataclass(frozen=True)
+class PruneCandidate:
+    rule: str
+    path: str
+    item: str
+    why: str
+
+
+def carrier_prune(repo: Path, today: datetime.date | None = None) -> list[PruneCandidate]:
+    """What a carrier's records no longer need, by rule: *Done* entries older than `DONE_AGE_DAYS`, superseded or
+    declined decisions no other tracked file cites, and records over `RECORD_BUDGET_LINES`."""
+    today = today or datetime.date.today()
+    cutoff = (today - datetime.timedelta(days=DONE_AGE_DAYS)).isoformat()
+    log = carrier_log(repo) if (repo / ".agents" / CARRIER_FILE).is_file() else None
+    files = [repo / rel for rel in CARRIER_RECORDS] + ([log] if log else [])
+    found: list[PruneCandidate] = []
+    roadmap = repo / "docs/roadmap.md"
+    if roadmap.is_file():
+        done = _DONE_HEADING.search(roadmap.read_text(encoding="utf-8", errors="replace"))
+        for m in re.finditer(r"^- \*\*((\d{4}-\d{2}-\d{2})[^*]*?)\*\*", done.group(1) if done else "", re.M):
+            if m.group(2) < cutoff:
+                found.append(PruneCandidate("done-long-ago", "docs/roadmap.md", m.group(1).strip(),
+                                            f"done before {cutoff}, {DONE_AGE_DAYS} days ago"))
+    for rel in ("docs/decisions.md", "docs/decisiones.md"):
+        path = repo / rel
+        if not path.is_file():
+            continue
+        for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+            cells = table_cells(line)
+            if len(cells) < 2 or not re.fullmatch(_DECISION_ID, cells[0]) or not cells[1].startswith(("superseded", "declined")):
+                continue
+            try:
+                cited = [p for p in str(git(repo, "grep", "-l", "-F", cells[0])).split() if p != rel]
+            except subprocess.CalledProcessError:
+                cited = []
+            if not cited:
+                found.append(PruneCandidate("decision-cited-by-nothing", rel, cells[0],
+                                            f"{cells[1].split(' ')[0]}, and no other file cites it"))
+    for path in files:
+        if path.is_file() and (lines := path.read_text(encoding="utf-8", errors="replace").count("\n")) > RECORD_BUDGET_LINES:
+            rel = path.relative_to(repo).as_posix()
+            found.append(PruneCandidate("record-over-budget", rel, rel, f"{lines} lines, over the budget of {RECORD_BUDGET_LINES}"))
+    return found
+
+
+def note_disagreements(repo: Path, rev: str) -> list[str]:
+    """A note this repository adapted or declined within `rev`: where a carrier wins over a note, the note's limit is
+    incomplete, and that is a proposal to the home (the introduction's pending item, `d-5ed7e8-ffd8c0`)."""
+    try:
+        diff = str(git(repo, "diff", rev, "--", f".agents/{CARRIER_FILE}"))
+    except (subprocess.CalledProcessError, OSError):
+        return []
+    slugs = {p.stem for p in (repo / ".agents/knowledge/notes").glob("*/*.md")} | \
+            {p.stem for p in (repo / ".agents/knowledge/cards").glob("*.md")}
+    out = []
+    for line in diff.splitlines():
+        if not line.startswith("+") or line.startswith("+++"):
+            continue
+        for slug in sorted(s for s in slugs if s in line):
+            out.append(f"{slug}: adapted or declined here this session; if the note's limit missed this repository's "
+                       f"case, draft it as a proposal (`bundle.py propose`, kind knowledge, on `{slug}`)")
+    return out
+
+
+def red_check_warnings(repo: Path) -> list[str]:
+    """A gate whose new tests are never seen to fail proves less than it seems: `red-check` runs them on the parent
+    of each fix, and needs the repository's test command in `[red_check]`."""
+    carrier = read_carrier(repo / ".agents") or {}
+    if _is_home(repo / ".agents", carrier) or carrier.get("red_check"):
+        return []
+    return ["no `[red_check]` in .agents/carrier.toml, so no fix's new test is seen to fail before it passes: "
+            "name the test command there (`bundle.py red-check`)"]
+
+
+def main_protection(repo: Path, branch: str = "main") -> str:
+    """Whether the forge refuses a forced push and a deletion of `branch`: the firm backstop behind the guard, which is
+    a parser (`i-5ed7e8-b14c1a`). Asked of the forge through `gh`, read-only; said, never failed."""
+    if shutil.which("gh") is None:
+        return f"{branch}'s protection not asked: no `gh` here"
+    try:
+        done = subprocess.run(["gh", "api", f"repos/{{owner}}/{{repo}}/branches/{branch}/protection"], cwd=repo,
+                              capture_output=True, text=True, timeout=15)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return f"{branch}'s protection not asked: {type(exc).__name__}"
+    try:
+        body = _as_dict(json.loads(done.stdout or "{}"))
+    except ValueError:
+        body = {}
+    if done.returncode != 0:
+        if "not protected" in str(body.get("message") or done.stdout + done.stderr).lower():
+            return (f"{branch} is not protected on the forge: a forced push or a deletion there is held only by the "
+                    "guard; protecting it is the owner's (`i-5ed7e8-b14c1a`)")
+        return f"{branch}'s protection not asked: {str(body.get('message') or done.stderr).strip()[:80] or 'gh failed'}"
+    force = _as_dict(body.get("allow_force_pushes")).get("enabled")
+    delete = _as_dict(body.get("allow_deletions")).get("enabled")
+    if force is False and delete is False:
+        return f"{branch} is protected: the forge refuses a forced push and a deletion"
+    return f"{branch} is protected, but the forge allows " + " and ".join(
+        w for w, on in (("a forced push", force), ("a deletion", delete)) if on is not False)
+
+
+def stale_rule_warnings(repo: Path) -> list[str]:
+    """Lines of the repository's instruction files and decision log that keep a rule from an older release, each
+    with what the bundle says now; a line holding `stale-allow:` is a rule kept on purpose."""
+    files = [repo / rel for rel in STALE_FILES] + sorted((repo / ".claude/rules").glob("*.md"))
+    out = []
+    for path in files:
+        try:
+            lines = path.read_text(encoding="utf-8").splitlines()
+        except OSError:
+            continue
+        for number, line in enumerate(lines, 1):
+            if "stale-allow:" in line:
+                continue
+            for pattern, now in STALE_RULES:
+                if pattern.search(line):
+                    rel = path.relative_to(repo).as_posix()
+                    fix = ("supersede the row with a new one (a decision is never rewritten)" if "decisi" in rel
+                           else "rewrite it")
+                    out.append(f"{rel}:{number}: an older release's rule, {now}: {fix}, or keep it with "
+                               "`stale-allow: <reason>` on its line")
+                    break
+    return out
+
+
+def hook_wiring_warnings(repo: Path) -> list[str]:
+    """A carrier whose sessions do not start with the bundle's hook never hears of a release, a state or a check."""
+    if _is_home(repo / ".agents", read_carrier(repo / ".agents") or {}) or hooks_declined(repo / ".agents"):
+        return []
+    if _session_start_wired(repo):
+        return []
+    return ["no session here starts with the bundle's hook, so nothing offers a release or says where the work "
+            "stands: `bundle.py activate` writes the hooks into .claude/settings.json"]
 
 
 def user_deny_warnings(repo: Path) -> list[str]:
@@ -3950,10 +4225,57 @@ def _stem(word: str) -> str:
     return word
 
 
-def _lookup_tokens(text: str) -> list[str]:
-    text = re.sub(r"([a-z])([A-Z])", r"\1 \2", text)
-    return [_stem(w) for w in (m.lower() for m in re.findall(r"[A-Za-z][A-Za-z0-9]*", text.replace("_", " ")))
-            if w not in LOOKUP_STOP and len(w) >= 3]
+LOOKUP_GLOSSARY = {w: e for line in """
+borrar:remove eliminar:remove quitar:remove limpiar:clean agregar:add anadir:add crear:create escribir:write
+leer:read guardar:store almacenar:store cambiar:change modificar:change editar:edit corregir:fix arreglar:fix
+reparar:fix probar:test prueba:test pruebas:test verificar:verify revisar:review revision:review comprobar:check
+chequeo:check publicar:publish publicados:pushed publicado:pushed subir:push empujar:push desplegar:deploy
+despliegue:deploy lanzar:launch ejecutar:run correr:run reproducir:reproduce migrar:migrate migracion:migration
+copiar:copy mover:move renombrar:rename fusionar:merge mezclar:merge rama:branch ramas:branch historial:history
+reescribir:rewrite linea:line lineas:line atribucion:attribution archivo:file archivos:file carpeta:folder
+repositorio:repository clave:key claves:key secreto:secret secretos:secret credencial:credential credenciales:credential
+contrasena:password cache:cache token:token sesion:session usuario:user usuarios:user cliente:client servidor:server
+base:database datos:data esquema:schema tabla:table consulta:query indice:index fecha:date hora:time zona:zone
+dinero:money moneda:currency pago:payment pagos:payment precio:price reintento:retry reintentar:retry cola:queue
+mensaje:message notificacion:notification correo:email registro:log registros:log error:error errores:error
+fallo:failure falla:failure depurar:debug diagnosticar:diagnose medir:measure medicion:measurement
+rendimiento:performance lento:slow memoria:memory hilo:thread concurrencia:concurrency bloqueo:lock
+integracion:integration continua:continuous compilar:build construir:build dependencia:dependency
+dependencias:dependency paquete:package version:version actualizar:update actualizacion:update configuracion:config
+ajuste:setting ajustes:settings permiso:permission permisos:permission entrada:input salida:output pantalla:screen
+boton:button formulario:form texto:text traducir:translate idioma:language agente:agent agentes:agent delegar:delegate
+plan:plan tarea:task tareas:task decision:decision decisiones:decision documento:document documentacion:documentation
+guardia:guard hook:hook regla:rule reglas:rule informe:report auditoria:audit privado:private privacidad:privacy
+seguridad:security dispositivo:device produccion:production entorno:environment contenedor:container
+script:script herramienta:tool comando:command valor:value valores:value numero:number cifra:figure formato:format
+""".split() for w, e in [line.split(":", 1)]}
+LOOKUP_STOP_ES = set("""el la los las un una unos unas de del al y o u en con por para que como cuando donde
+porque pero sin sobre entre hasta desde este esta estos estas ese esa eso esto lo le les se su sus mi mis tu ya no
+si es son ser fue hay muy mas menos todo todos toda todas otro otra antes despues luego aqui alli puede pueden""".split())
+
+
+def _fold(text: str) -> str:
+    return unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode("ascii")
+
+
+def _lookup_tokens(text: str, request: bool = False) -> list[str]:
+    """The terms of a text, accents folded; a request's Spanish words are carried to the index's terms first, which
+    the index's own English text never is (a card's "base rate" stays a base)."""
+    text = re.sub(r"([a-z])([A-Z])", r"\1 \2", _fold(text))
+    words = [m.lower() for m in re.findall(r"[A-Za-z][A-Za-z0-9]*", text.replace("_", " "))]
+    if request:
+        words = [LOOKUP_GLOSSARY.get(w, w) for w in words if w not in LOOKUP_STOP_ES]
+    return [_stem(w) for w in words if w not in LOOKUP_STOP and len(w) >= 3]
+
+
+def lookup_language_hint(text: str) -> str:
+    """One line for a request mostly in another language than the index, telling how to consult it in English."""
+    words = [w.lower() for w in re.findall(r"[A-Za-z]{2,}", _fold(text))]
+    spanish = [w for w in words if w in LOOKUP_STOP_ES and w not in LOOKUP_STOP and w not in ("no", "son", "sin", "con")]
+    if len(words) < 3 or len(spanish) < max(2, len(words) // 6):
+        return ""
+    return ("The bundle's index is in English and matched nothing in this request: before acting, run "
+            "`bundle.py lookup \"<the request in English>\"` and read the card it names, if any.")
 
 
 @dataclass(frozen=True)
@@ -4028,7 +4350,7 @@ def lookup(tree: Path, text: str, top: int = 3, floor: float = 0.5) -> list[Look
     layers = [(_bm25([_lookup_tokens(do + " " + wrong) for do, _, _, wrong in rows]), 1.0),
               (_bm25([_lookup_tokens(card(rel)) for _, _, rel, _ in rows]), 0.6),
               (_bm25([_lookup_tokens(" ".join(cues(slug))) for _, slug, _, _ in rows]), 1.0)]
-    query = collections.Counter(_lookup_tokens(text))
+    query = collections.Counter(_lookup_tokens(text, request=True))
     best: dict[str, tuple[float, int]] = {}
     for i, (_, slug, _, _) in enumerate(rows):
         score = 0.0
@@ -4336,6 +4658,35 @@ def _plan_items(lines: list[str]) -> list[str]:
     return [re.sub(r"^\s*(?:[-*]|\d+\.)\s+", "", line) for line in lines]
 
 
+PLAN_NOTHING = {"", "-", "—", "–", "none", "nothing"}
+
+
+def _plan_waits(head: list[str], body: list[list[str]]) -> tuple[list[str], list[str]]:
+    """(problems, tasks ready to launch) of a tasks table's *Waits on* column (p-2787bdee2a, step 1 of a continue).
+
+    A cell names task numbers (`2`, `#2, #3`) or a gate the owner holds, in words. A waiting or blocked task that
+    names nothing, or a number that is no row of its table, is a problem; a task whose named tasks are all done is
+    ready, so a run relaunches it the moment its blocker lands. A gate is never read as landed: the owner says so.
+    """
+    col = {name.split(" (")[0].rstrip(".").lower(): i for i, name in enumerate(head)}
+    if "waits on" not in col or "state" not in col or "#" not in col:
+        return [], []
+    w, s, n = col["waits on"], col["state"], col["#"]
+    rows = {r[n].strip().lstrip("#"): r for r in body if len(r) > max(w, s, n)}
+    problems, ready = [], []
+    for number, row in rows.items():
+        state = (re.findall(r"[a-z]+", row[s].lower()) or [""])[0]
+        tokens = [t.strip() for t in re.split(r"[,;]|\band\b", row[w]) if t.strip().lower() not in PLAN_NOTHING]
+        refs = [m.group(1) for t in tokens if (m := re.fullmatch(r"(?:task\s+)?#?(\d+)", t, re.I))]
+        problems += [f"task {number} waits on task {ref}, which is no row of its table" for ref in refs if ref not in rows]
+        if state in ("waiting", "blocked") and not tokens:
+            problems.append(f"task {number} is {state} and its *Waits on* names nothing: name the task or the owner's gate")
+        elif (state in ("waiting", "blocked") and refs and len(refs) == len(tokens)
+              and all(ref in rows and _plan_state(rows[ref][s]) == "done" for ref in refs)):
+            ready.append(number)
+    return problems, ready
+
+
 def _plan_table(lines: list[str], tasks: bool = False) -> tuple[str, list[str]]:
     rows = [split_row(line) for line in lines if not set(line.strip()) <= set("|-: ")]
     if not rows:
@@ -4367,6 +4718,8 @@ def _plan_table(lines: list[str], tasks: bool = False) -> tuple[str, list[str]]:
         tasks_word = lambda n: f"{n} task" + ("" if n == 1 else "s")
         notes.append(f"done: {tasks_word(len(done))}, {_plan_fmt(d_est)} {unit} estimated, {_plan_fmt(d_act)} {unit} actual{ratio}".replace("  ", " "))
         notes.append(f"left: {tasks_word(len(left))}, {_plan_fmt(sum(_plan_num(r[est]) or 0 for r in left))} {unit} estimated".replace("  ", " "))
+    if tasks:
+        notes += [f"ready to launch: task {number} (what it waited on is done)" for number in _plan_waits(head, body)[1]]
     table = ('<div class="tbl"><table><thead><tr>' + "".join(f"<th>{_plan_inline(h)}</th>" for h in head)
              + "</tr></thead><tbody>" + "".join(cells) + "</tbody></table></div>")
     return table, notes
@@ -4457,6 +4810,11 @@ def plan_page(plan: Path, template: Path | None = None, lang: str = "en") -> tup
         if heading == "Needs, risks and the fresh read":
             problems += [f"`## {heading}`: {line.strip()!r} is a bare none; say why there is none"
                          for line in body if re.fullmatch(r"\s*[-*]?\s*(?:\*\*[^*]+\*\*:?|[^:*`_]+:)?\s*[_*`]*none[_*`]*\s*[.;!]?\s*", line, re.I)]
+    for (heading, body), name in zip(sections, names):
+        if name == "Tasks":
+            for kind, block in _plan_blocks(body):
+                rows = [split_row(line) for line in block if not set(line.strip()) <= set("|-: ")] if kind == "table" else []
+                problems += [f"`## {heading}`: {p}" for p in (_plan_waits(rows[0], rows[1:])[0] if rows else [])]
     problems += [f"line {n}: {m.group(0)!r} is a template placeholder still to fill (wrap real angle brackets in backticks)"
                  for n, line in enumerate(lines, 1) for m in [PLAN_PLACEHOLDER.search(INLINE_CODE.sub("", line))] if m]
     if problems:
@@ -5031,7 +5389,7 @@ def _red_remember(repo: Path, key: str) -> None:
 
 
 
-HOOK_BUDGET = 3 * 500
+HOOK_BUDGET = 4 * 500
 HOOK_SITUATION = ("Situation: the host compacts the context on its own, so nothing ends early to save room. "
                   "Checks run after each edit and at the stop and report here; they inform, and the work goes on to "
                   "fix what they find. Only a real leak, an edit of a guard, an irreversible act or a release's cut "
@@ -5144,9 +5502,337 @@ def prefs_line(repo: Path) -> str:
             "`prefs set KEY VALUE` changes one when the owner states a change.")
 
 
+
+def _is_home(tree: Path, carrier: dict) -> bool:
+    """The home writes releases from its sources and activates each one as it builds it."""
+    return not str(carrier.get("upstream") or "").strip() and (tree.parent / "sources/bundle").is_dir()
+
+
+def activation_gap(repo: Path) -> tuple[str, str | None] | None:
+    """(the version held, the version last activated or None) while the first is newer; None when there is nothing
+    to activate: no carrier file, no readable version, the home, or an activation already finished."""
+    tree = repo / ".agents"
+    try:
+        carrier = read_carrier(tree)
+    except RefusedError:
+        return None
+    held = bundle_version(tree)
+    if carrier is None or held is None or _is_home(tree, carrier):
+        return None
+    done = str(carrier.get("activated") or "").strip()
+    done = done if SEMVER.match(done) else ""
+    if done and semver_key(done) >= semver_key(held):
+        return None
+    return held, done or None
+
+
+def previous_version(repo: Path, held: str) -> str | None:
+    """The version `.agents/README.md` declared before `held`, from git: where a carrier that never recorded an
+    activation starts its triage."""
+    try:
+        shas = str(git(repo, "log", "--format=%H", "-n", "40", "--", ".agents/README.md")).split()
+    except (subprocess.CalledProcessError, OSError):
+        return None
+    for sha in shas:
+        try:
+            data, _ = read_frontmatter(str(git(repo, "show", f"{sha}:.agents/README.md")), "README.md")
+        except (subprocess.CalledProcessError, OSError, FrontmatterError):
+            continue
+        version = data.get("version")
+        if isinstance(version, str) and SEMVER.match(version) and semver_key(version) < semver_key(held):
+            return version
+    return None
+
+
+def write_activated(tree: Path, version: str) -> None:
+    """Sets `activated` in the carrier file, editing that one line so the file's comments and layout stay."""
+    path = tree / CARRIER_FILE
+    text = path.read_text(encoding="utf-8")
+    line = f"activated = {_toml_str(version)}"
+    found = re.search(r"^activated[ \t]*=.*$", text, re.MULTILINE)
+    if found:
+        text = text[: found.start()] + line + text[found.end():]
+    else:
+        table = re.search(r"^\[", text, re.MULTILINE)
+        cut = table.start() if table else len(text)
+        head = text[:cut].rstrip("\n")
+        text = head + "\n" + line + "\n" + ("\n" + text[cut:] if table else "")
+    tomllib.loads(text)
+    path.write_text(text, encoding="utf-8")
+
+
+def _session_start_wired(repo: Path) -> bool:
+    """Whether a session here starts with the bundle's hook: wired in a settings file, or the core plugin installed."""
+    files = _settings_files(repo)
+    for _, data in files:
+        for entry in _as_list(_as_dict(data.get("hooks")).get("SessionStart")):
+            if any("hook session-start" in str(_as_dict(h).get("command") or "") for h in _as_list(_as_dict(entry).get("hooks"))):
+                return True
+    return _plugin_version() is not None
+
+
+def _plugin_version() -> str | None:
+    """The version of the installed core plugin, the newest when several are, or None."""
+    registry = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude") / "plugins/installed_plugins.json"
+    try:
+        entries = _as_list(_as_dict(_as_dict(json.loads(registry.read_text(encoding="utf-8"))).get("plugins")).get(PLUGIN_ID))
+    except (OSError, ValueError):
+        return None
+    versions = [str(_as_dict(e).get("version") or "") for e in entries]
+    versions = [v for v in versions if SEMVER.match(v)]
+    return max(versions, key=semver_key) if versions else ("" if entries else None)
+
+
+def activate(repo: Path, done: bool = False) -> tuple[list[str], int]:
+    """Brings a release the repository received into use: the steps that need no judgement, run, and what is left
+    for the agent and the owner, printed. With `done`, records the activation once the bundle verifies."""
+    tree = repo / ".agents"
+    carrier = read_carrier(tree)
+    held = bundle_version(tree)
+    if carrier is None or held is None:
+        return [f"activate: {tree} holds no adopted bundle ({'no ' + CARRIER_FILE if carrier is None else 'no version'}); "
+                "adopting one is the bootstrap, `.agents/method/prompt-bootstrap.md`"], 1
+    if _is_home(tree, carrier):
+        return ["activate: this is the home, which activates each release as it builds it; nothing to do"], 0
+    gap = activation_gap(repo)
+    since = (gap[1] or previous_version(repo, held)) if gap else held
+    out: list[str] = []
+    thin = is_thin(tree)
+    if not thin:
+        before = {f: f.read_bytes() for f in (repo / SKILLS_INTO).glob("*/SKILL.md")}
+        out += [f"  + {rel}" for rel in install_skills(repo, tree)
+                if before.get(repo / rel) != (repo / rel).read_bytes()]
+        for source in sorted((tree / "agents").glob("*.md")):
+            target = repo / AGENTS_FROM / source.name
+            if not target.is_file():
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text(source.read_text(encoding="utf-8"), encoding="utf-8")
+                out.append(f"  + {target.relative_to(repo).as_posix()}")
+            elif target.read_text(encoding="utf-8") != source.read_text(encoding="utf-8"):
+                out.append(f"  ! {target.relative_to(repo).as_posix()} differs from the release's {source.relative_to(repo).as_posix()}: "
+                           "copy it over unless the difference is this repository's own")
+    out += [f"  - proposal {pid}: received, {verdict}" for pid, verdict in prune_proposals(tree)]
+    record_lineage(tree)
+    kinds = [k for k in _as_list(carrier.get("surfaces")) if k in SURFACE_KINDS]
+    if kinds:
+        written, removed = write_surfaces(repo, kinds)
+        out += [f"  + {rel}" for rel in written] + [f"  - {rel}" for rel in removed]
+    if (repo / ".githooks").is_dir():
+        try:
+            hooks_path = str(git(repo, "config", "--get", "core.hooksPath")).strip()
+        except subprocess.CalledProcessError:
+            hooks_path = ""
+        own = [p.name for p in (repo / ".git/hooks").glob("*") if p.is_file() and not p.name.endswith(".sample")] \
+            if (repo / ".git/hooks").is_dir() else []
+        if not hooks_path and own:
+            out.append(f"  ! .githooks/ is not wired, and .git/hooks runs {', '.join(sorted(own))}: setting "
+                       "core.hooksPath would switch those off; the owner chooses")
+        elif not hooks_path:
+            git(repo, "config", "core.hooksPath", ".githooks")
+            out.append("  + git config core.hooksPath .githooks")
+    out += [f"  + .claude/settings.json: {event}" for event in wire_hooks(repo)]
+    plugin = _plugin_version()
+    if thin and plugin is not None and plugin and semver_key(plugin) < semver_key(held):
+        out.append(f"  ! the core plugin is at {plugin}, this repository at {held}: the owner runs "
+                   "`claude plugin marketplace update agent-guides` and `claude plugin update ag-core@agent-guides`")
+    if not _session_start_wired(repo):
+        out.append("  ! no session here starts with the bundle's hook, so the next release will not be offered: wire "
+                   "`bundle.py hook session-start` (README.md) or install the core plugin")
+    problems = verify_problems(tree, privacy_check(tree))
+    out += [f"  x {problem}" for problem in problems]
+    if done:
+        if problems:
+            return out + [f"activate: {held} not recorded as activated while the bundle fails to verify"], 1
+        write_activated(tree, held)
+        return out + [f"activate: {held} recorded as activated in .agents/{CARRIER_FILE}; commit it through the gate"], 0
+    if gap is None:
+        return out + [f"activate: {held} is already activated here" + ("; fix what verify found" if problems else "")], \
+            1 if problems else 0
+    changes = changelog_since(tree, since) if since else ""
+    count = len(re.findall(r"^- ", changes, re.MULTILINE))
+    head = f"activate: {held}, activated " + (f"at {gap[1]}" if gap[1] else "never") + (f"; the changes since {since}" if since else "")
+    left = [
+        head + (f": {count} entries" if since else "") + ". What is left, in this order:",
+        f"  1. read them: `bundle.py changelog --since {since}`" if since else
+        "  1. no earlier version found: read the release's CHANGELOG.md sections this repository has not seen",
+        "  2. give each a verdict against this repository (`.agents/method/prompt-update.md`, *The triage*), reading "
+        "`adapted` and `declined` first: a refusal stays refused unless the release changed its reason",
+        "  3. apply what is yours to decide; ask the owner, in one message, only what changes what a person sees, the "
+        "stack, content the owner wrote, or an `adapted` or `declined` entry",
+        "  4. a log entry (`bundle.py new entry`) with every verdict; then `bundle.py activate --done` and commit through "
+        "this repository's gate",
+    ]
+    through = str(carrier.get("harvested_through") or "")
+    if through:
+        left.append(f"  . last harvest through {through}: if this repository's own records changed since, offer the "
+                    "harvest (`prompt-harvest.md`) as a session of its own, after this one")
+    return out + left + ([f"  . verify fails ({len(problems)}): fix it before `--done`"] if problems else []), 0
+
+
+JUDGE_PROMPT = ("You review one edit an agent just made. The hook input is: $ARGUMENTS. If the edited file is not "
+                "source code (Markdown, JSON, TOML, YAML, plain text, a lock file), return {\"ok\": true}. Otherwise "
+                "judge only the changed lines against these principles, which no linter covers: one decision kept in "
+                "one place; no wrapper, adapter or option that serves a single caller; a state that should never exist "
+                "is fixed at its cause, not hidden by a guard, retry or default; a state change is safe to run twice; "
+                "names say what a thing is. Return {\"ok\": true} unless a principle is clearly broken. When one is, "
+                "return {\"ok\": false, \"reason\": \"<the principle>, <file>:<line>: <one sentence on the fix>\"}. "
+                "Never report style, taste or anything a test or linter would catch.")
+GUARD_SPARE_RUN = (' || python3 "${XDG_CACHE_HOME:-$HOME/.cache}/agent-guides/guard/bundle.py" hook guard --spare '
+                   '--repo "$CLAUDE_PROJECT_DIR"')
+WIRED_TOOL = '"$CLAUDE_PROJECT_DIR/.agents/tools/bundle.py"'
+
+
+def bundle_hooks(tool: str) -> dict:
+    """The bundle's hooks as the host's settings hold them, run by `tool`: the core plugin's copy and the one the
+    activation writes into a carrier's settings come from this one table, so the two never drift."""
+    def run(event: str, timeout: int) -> dict:
+        return {"type": "command", "timeout": timeout, "command": f'python3 {tool} hook {event} --repo "$CLAUDE_PROJECT_DIR"'}
+
+    return {
+        "SessionStart": [{"hooks": [run("session-start", 20)]}],
+        "UserPromptSubmit": [{"hooks": [run("prompt", 20)]}],
+        "PreToolUse": [{"matcher": "Bash", "hooks": [{**run("guard", 10), "command": run("guard", 10)["command"] + GUARD_SPARE_RUN + GUARD_FALLBACK}]},
+                       {"matcher": QUESTION_TOOL, "hooks": [run("question", 10)]},
+                       {"matcher": "|".join(DELEGATE_TOOLS), "hooks": [run("delegate", 10)]}],
+        "SubagentStart": [{"hooks": [run("delegate", 10)]}],
+        "SubagentStop": [{"hooks": [run("delegate", 10)]}],
+        "PostToolUse": [{"matcher": "Edit|Write|MultiEdit|NotebookEdit",
+                         "hooks": [run("after-edit", 120),
+                                   {"type": "prompt", "model": "claude-haiku-5-5", "timeout": 30, "continueOnBlock": True,
+                                    "prompt": JUDGE_PROMPT}]},
+                        {"matcher": "Bash|Read|Grep|BashOutput|TaskOutput", "hooks": [run("redact", 20)]}],
+        "Stop": [{"hooks": [run("stop", 60)]}],
+    }
+
+
+def hooks_declined(tree: Path) -> bool:
+    """Whether the carrier file's `declined` refuses the bundle's hooks: an entry beginning `hooks`."""
+    return any(isinstance(e, str) and re.match(r"hooks(?:[\s:]|$)", e.strip().casefold())
+               for e in _as_list((read_carrier(tree) or {}).get("declined")))
+
+
+def wire_hooks(repo: Path) -> list[str]:
+    """Writes into `.claude/settings.json` each of the bundle's hooks the repository's settings do not already run,
+    beside its own hooks and never over them; returns what it added (`d-5ed7e8-232dd8`). A judge prompt is added only
+    where the repository runs none of its own; a carrier that declines `hooks` is left alone."""
+    if hooks_declined(repo / ".agents"):
+        return []
+    present = [d for shown, d in _settings_files(repo) if shown != "the user settings"]
+    path = repo / ".claude/settings.json"
+    if path.is_symlink():
+        return []
+    try:
+        data = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+    except (ValueError, OSError):
+        return []
+    if not isinstance(data, dict):
+        return []
+    hooks = data.setdefault("hooks", {})
+    if not isinstance(hooks, dict):
+        return []
+
+    def runs(event: str, test) -> bool:
+        return any(test(_as_dict(h)) for d in present for e in _as_list(_as_dict(d.get("hooks")).get(event))
+                   for h in _as_list(_as_dict(e).get("hooks")))
+
+    added = []
+    for event, entries in bundle_hooks(WIRED_TOOL).items():
+        if not isinstance(hooks.get(event, []), list):
+            continue
+        for entry in entries:
+            name = next(re.search(r" hook ([a-z-]+) ", h["command"]).group(1) for h in entry["hooks"] if "command" in h)
+            if runs(event, lambda h, n=name: f"hook {n} " in str(h.get("command") or "") + " "):
+                continue
+            keep = [h for h in entry["hooks"] if h.get("type") != "prompt" or not runs(event, lambda x: x.get("type") == "prompt")]
+            hooks.setdefault(event, []).append({**entry, "hooks": keep})
+            added.append(event)
+    if added:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    return added
+
+
+def _tool_version() -> str | None:
+    """The release this running tool belongs to: the repository's own, or the machine's plugin."""
+    return bundle_version(OWN_BUNDLE)
+
+
+def _carry_branches(repo: Path) -> list[str]:
+    """Branches named for a carried release, newest version first: local ones, and those on a remote the home may
+    have pushed and nobody checked out here (`p-664cad3633`), one per version, by its local name when both exist."""
+    try:
+        refs = str(git(repo, "for-each-ref", "--format=%(refname)", "refs/heads/chore/", "refs/remotes/")).split()
+    except (subprocess.CalledProcessError, OSError):
+        return []
+    found: dict[str, str] = {}
+    for ref in refs:
+        m = re.fullmatch(r"refs/(?:heads/|remotes/(?P<remote>[^/]+)/)chore/agent-guides-(?P<v>\d+\.\d+\.\d+)", ref)
+        if m and m.group("v") not in found:
+            found[m.group("v")] = (f"{m.group('remote')}/" if m.group("remote") else "") + f"chore/agent-guides-{m.group('v')}"
+    return [found[v] for v in sorted(found, key=semver_key, reverse=True)]
+
+
+def activation_line(repo: Path) -> str:
+    """What the session start says about the release here: an activation to offer, a bootstrap to offer, a carry
+    waiting on a branch, or nothing."""
+    tree = repo / ".agents"
+    if (tree / "README.md").is_file() and not (tree / CARRIER_FILE).is_file() and bundle_version(tree):
+        return (f"Release: this repository holds agent-guides {bundle_version(tree)} without having adopted it. At the "
+                "owner's first message, offer in one question to adopt it (`.agents/method/prompt-bootstrap.md`).")
+    gap = activation_gap(repo)
+    tool = _tool_version()
+    held = bundle_version(tree)
+    carrier = read_carrier(tree) if (tree / CARRIER_FILE).is_file() else None
+    if (carrier is not None and held and tool and SEMVER.match(tool) and semver_key(held) < semver_key(tool)
+            and not _is_home(tree, carrier)):
+        branches = [b for b in _carry_branches(repo) if semver_key(b.rsplit("-", 1)[1]) > semver_key(held)]
+        if branches:
+            return (f"Release: this repository's checkout holds agent-guides {held}, and `{branches[0]}` carries a "
+                    "newer one, not merged. At the owner's first message, offer in one question to review that branch "
+                    "and merge it by the repository's own rules, then activate it; then answer their message.")
+        return (f"Release: this repository holds agent-guides {held}, older than the {tool} this machine runs; it "
+                "gets the newer release from the home's next carry, or through `.agents/incoming/` "
+                "(`incoming/README.md`). Say so once if the owner asks about the bundle.")
+    if gap is None:
+        return ""
+    return (f"Release: this repository holds agent-guides {gap[0]}, activated " + (f"at {gap[1]}" if gap[1] else "never")
+            + ". At the owner's first message, offer in one question to activate it now (the `activate` skill: "
+            "`bundle.py activate` runs what needs no judgement and prints what is left), then answer their message.")
+
+
+ROADMAPS = ("docs/roadmap.md", "meta/roadmap.md", "ROADMAP.md", "roadmap.md")
+HANDOFFS = ("docs/handoff.md", "docs/hand-off.md", "HANDOFF.md")
+WHERE_HEADINGS = re.compile(r"^##\s+(?:where we are|dónde estamos|donde estamos)\s*$", re.IGNORECASE | re.MULTILINE)
+WHERE_BUDGET = 600
+
+
+def where_we_are_line(repo: Path) -> str:
+    """The opening of the repository's *Where we are*, cut at its budget, with the file to read the rest in and the
+    hand-off beside it, so a session starts from the state the last one left (`d-5ed7e8-2cf493`)."""
+    for rel in ROADMAPS:
+        try:
+            text = (repo / rel).read_text(encoding="utf-8")
+        except OSError:
+            continue
+        found = WHERE_HEADINGS.search(text)
+        if not found:
+            continue
+        rest = text[found.end():]
+        end = re.search(r"^##\s", rest, re.MULTILINE)
+        body = " ".join(rest[: end.start() if end else len(rest)].split())
+        cut = len(body) > WHERE_BUDGET
+        body = body[:WHERE_BUDGET].rsplit(" ", 1)[0] + " ..." if cut else body
+        handoff = next((h for h in HANDOFFS if (repo / h).is_file()), None)
+        return (f"Where we are ({rel}): {body}" + (f" (read the rest in {rel})" if cut else "")
+                + (f" Hand-off: {handoff}." if handoff else ""))
+    return ""
+
+
 def hook_session_start(repo: Path, event: dict) -> str:
-    """The session's situation and the owner's preferences, stated once at its start and again after a compaction."""
-    return _hook_cap(HOOK_SITUATION + "\n" + prefs_line(repo))
+    """The session's situation, the owner's preferences, a release waiting to be activated and where the work
+    stands, stated once at its start and again after a compaction."""
+    return _hook_cap("\n".join(line for line in (HOOK_SITUATION, prefs_line(repo), activation_line(repo),
+                                                 where_we_are_line(repo)) if line))
 
 
 def hook_prompt(repo: Path, event: dict) -> str:
@@ -5161,7 +5847,7 @@ def hook_prompt(repo: Path, event: dict) -> str:
     except (OSError, ValueError, RefusedError):
         return ""
     if not hits:
-        return ""
+        return lookup_language_hint(prompt)
     lines = ["Rows of the bundle that may apply to this request (`bundle.py lookup`; read the card before acting):"]
     for hit in hits:
         card = tree / hit.card
@@ -5178,6 +5864,23 @@ def _after_edit_commands(repo: Path) -> list[str]:
     return [c for c in commands if isinstance(c, str)] if isinstance(commands, list) else []
 
 
+def _after_edit_privacy_applies(repo: Path, path: Path) -> bool:
+    """Whether the after-edit privacy check reads this file (`p-dc1df05ff1`): in a carrier that declares itself
+    `visibility = "private"`, only what leaves it, the bundle folder and its proposals, since its own documents
+    name versions, counts and ids on purpose and a check that fires on each of them gets switched off, with the
+    lint wired beside it; everywhere in any other carrier."""
+    try:
+        visibility = (read_carrier(repo / ".agents") or {}).get("visibility", "")
+    except RefusedError:
+        return True
+    if visibility != "private":
+        return True
+    try:
+        return path.resolve().is_relative_to((repo / ".agents").resolve())
+    except OSError:
+        return True
+
+
 def hook_after_edit(repo: Path, event: dict) -> str:
     """What the checks find in the file just edited: a leak or a warning, a Markdown problem, a carrier's own check."""
     tool_input = event.get("tool_input") or {}
@@ -5186,8 +5889,9 @@ def hook_after_edit(repo: Path, event: dict) -> str:
     if not raw or not path.is_file() or not (repo / ".agents" / CARRIER_FILE).is_file():
         return ""
     found: list[str] = []
-    report = privacy_check(paths=[path])
-    found += [f"privacy {f.level} {f.rule}: {f.match}" for f in report.findings]
+    if _after_edit_privacy_applies(repo, path):
+        report = privacy_check(paths=[path])
+        found += [f"privacy {f.level} {f.rule}: {f.match}" for f in report.findings]
     if path.suffix == ".md":
         problems, _ = docs_lint(path)
         found += [f"docs: {p}" for p in problems]
@@ -5209,7 +5913,8 @@ def _stop_seen_file(repo: Path) -> Path:
 
 
 def hook_stop(repo: Path, event: dict, steps: Callable[[], list[CloseStep]] | None = None) -> str:
-    """The close's deterministic checks that fail, told once per session and per set of failures, never in a loop."""
+    """The close's deterministic checks that fail, told once per session and per set of failures, never in a loop:
+    the host's JSON answer, a warning that lets the session end, or a block on a real leak."""
     if event.get("stop_hook_active") or not (repo / ".agents" / CARRIER_FILE).is_file():
         return ""
     failed = [s for s in (steps or (lambda: close_report(repo)))() if s.failed]
@@ -5231,18 +5936,605 @@ def hook_stop(repo: Path, event: dict, steps: Callable[[], list[CloseStep]] | No
     lines = ["Before stopping: these checks of the close fail (`bundle.py close`). Fix what is yours, or say why not:"]
     for step in failed:
         lines.append(f"- {step.name}: " + "; ".join(step.lines[:2]))
-    return _hook_cap("\n".join(lines))
+    text = _hook_cap("\n".join(lines))
+    if stop_blocks(failed):
+        return json.dumps({"decision": "block", "reason": text})
+    return json.dumps({"systemMessage": text})
+
+
+
+SECRET_KEY = re.compile(r"^[A-Za-z_][A-Za-z0-9_.-]*$")
+SECRET_MIN = 8
+DOTENV_NAME = re.compile(r"^(?:\.env(?:\..+)?|.+\.env|\.envrc)$")
+SECRET_SERVICE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$")
+SECRET_SESSION_DAYS = 7
+DAY_SECONDS = 24 * 60 * 60
+SECRET_USAGE = ("usage: bundle.py secret keys SOURCE | ask SOURCE KEY | rm SOURCE KEY | mv SOURCE OLD NEW"
+                " | run SOURCE... -- CMD...   (SOURCE: keychain:SERVICE, or a dotenv file's path)")
+_DOTENV_KEY = re.compile(r"^(\s*(?:export\s+)?)([A-Za-z_][A-Za-z0-9_.-]*)\s*=\s*")
+
+
+class SecretError(Exception):
+    """A `secret` command refused: said once, and never with a value."""
+
+
+def _secrets_dir() -> Path:
+    """This machine's folder for the keychain's key index, the sessions' records and the file keychain."""
+    return _config_dir() / "secrets"
+
+
+def _private_dir(path: Path) -> Path:
+    path.mkdir(parents=True, exist_ok=True, mode=0o700)
+    os.chmod(path, 0o700)
+    return path
+
+
+def _write_private(path: Path, text: str) -> None:
+    """Replace a file at once, readable by the owner alone (`0o600`) from its first byte; a link is written through
+    to its target, and stays a link."""
+    path = Path(os.path.realpath(path))
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    tmp.unlink(missing_ok=True)
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="") as out:
+            out.write(text)
+        os.replace(tmp, path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+    os.chmod(path, 0o600)
+
+
+def _dotenv_value(rest: str, lines: list[str], at: int) -> tuple[str, int, str]:
+    """The value written after `=` on line `at`, the line it ends on, and what follows it there (a comment): a quoted
+    value may span lines; an unquoted one ends at a ` #` comment."""
+    if rest[:1] in ("'", '"', "`"):
+        quote, body, line, text = rest[0], [], at, rest[1:]
+        while True:
+            k = 0
+            while k < len(text):
+                ch = text[k]
+                if quote == '"' and ch == "\\" and k + 1 < len(text):
+                    nxt = text[k + 1]
+                    body.append({"n": "\n", "r": "\r", "t": "\t"}.get(nxt, nxt if nxt in '"\\$`' else "\\" + nxt))
+                    k += 2
+                    continue
+                if ch == quote:
+                    return "".join(body), line, text[k + 1:]
+                body.append(ch)
+                k += 1
+            line += 1
+            if line >= len(lines):
+                return rest.strip(), at, ""
+            body.append("\n")
+            text = lines[line]
+    comment = re.search(r"\s#", rest)
+    return (rest[:comment.start()] if comment else rest).strip(), at, rest[comment.start():] if comment else ""
+
+
+def _dotenv_entries(lines: list[str]) -> list[tuple[int, int, str, str, str, str]]:
+    """Each assignment: its first and last line, key, prefix (indent and `export `), value and what follows it."""
+    out, i = [], 0
+    while i < len(lines):
+        match = _DOTENV_KEY.match(lines[i])
+        if not match:
+            i += 1
+            continue
+        value, end, tail = _dotenv_value(lines[i][match.end():], lines, i)
+        out.append((i, end, match.group(2), match.group(1), value, tail))
+        i = end + 1
+    return out
+
+
+def dotenv_parse(text: str) -> dict[str, str]:
+    """A dotenv file's keys and values: `KEY=VALUE`, an `export ` prefix, single, double or backtick quotes, a
+    comment line or a ` #` comment after an unquoted value; the last of a repeated key wins."""
+    return {key: value for _, _, key, _, value, _ in _dotenv_entries(text.replace("\r\n", "\n").split("\n"))}
+
+
+def _dotenv_quote(value: str) -> str:
+    """A value as a dotenv line holds it, read back the same by `dotenv_parse`: bare when it is plain, in single quotes
+    when it needs no escape, else in double quotes with `\\`, `"`, `$`, a backtick and line ends escaped (the common
+    parsers agree on the first two forms and differ on some escapes of the third)."""
+    if re.fullmatch(r"[\w./:@+,-]*", value):
+        return value
+    if "'" not in value and "\n" not in value and "\r" not in value:
+        return f"'{value}'"
+    escaped = value
+    for old, new in (("\\", "\\\\"), ('"', '\\"'), ("$", "\\$"), ("`", "\\`"), ("\n", "\\n"), ("\r", "\\r")):
+        escaped = escaped.replace(old, new)
+    return f'"{escaped}"'
+
+
+class DotenvSource:
+    """A dotenv file as a secret source. Every write keeps the other lines and comments, and leaves the file `0o600`."""
+
+    def __init__(self, path: Path) -> None:
+        if not DOTENV_NAME.match(path.name):
+            raise SecretError(f"{path.name}: a file source is named like a dotenv file (`.env`, `.env.*`, `*.env`, "
+                              "`.envrc`)")
+        if path.is_dir():
+            raise SecretError(f"{path} is a folder, not a dotenv file")
+        self.path = path
+        self.spec = str(path)
+        self.label = f"the file {path.name}"
+
+    def _text(self) -> str:
+        try:
+            with self.path.open(encoding="utf-8", newline="") as text:
+                return text.read()
+        except FileNotFoundError:
+            return ""
+        except UnicodeDecodeError:
+            raise SecretError(f"{self.label} is not UTF-8 text") from None
+
+    def values(self) -> dict[str, str]:
+        return dotenv_parse(self._text())
+
+    def keys(self) -> dict[str, bool]:
+        return {key: bool(value) for key, value in self.values().items()}
+
+    def get(self, key: str) -> str | None:
+        return self.values().get(key)
+
+    def _rewrite(self, key: str, line: Callable[[str], str] | None) -> bool:
+        """KEY's first assignment replaced by `line(prefix)` and any later one removed; all removed when `line` is
+        None. Whether KEY was there; a missing KEY is appended when `line` is given."""
+        text = self._text()
+        newline = "\r\n" if "\r\n" in text else "\n"
+        lines = text.replace("\r\n", "\n").split("\n") if text else [""]
+        hits = [e for e in _dotenv_entries(lines) if e[2] == key]
+        starts = {e[0]: e for e in hits}
+        out, i = [], 0
+        while i < len(lines):
+            if i in starts:
+                entry = starts[i]
+                if line is not None and entry is hits[0]:
+                    tail = entry[5] if entry[5].strip().startswith("#") else ""
+                    out.append(line(entry[3]) + tail.rstrip())
+                i = entry[1] + 1
+                continue
+            out.append(lines[i])
+            i += 1
+        if not hits and line is not None:
+            if out and out[-1] == "":
+                out.insert(len(out) - 1, line(""))
+            else:
+                out += [line(""), ""]
+        if hits or line is not None:
+            _write_private(self.path, newline.join(out))
+        return bool(hits)
+
+    def set(self, key: str, value: str) -> None:
+        self._rewrite(key, lambda prefix: f"{prefix}{key}={_dotenv_quote(value)}")
+
+    def remove(self, key: str) -> bool:
+        return self._rewrite(key, None)
+
+    def rename(self, old: str, new: str) -> None:
+        values = self.values()
+        if old not in values:
+            raise SecretError(f"{old} is not in {self.label}")
+        if new in values:
+            raise SecretError(f"{new} is already in {self.label}; remove it first")
+        value = values[old]
+        self._rewrite(old, lambda prefix: f"{prefix}{new}={_dotenv_quote(value)}")
+
+
+def _mac_password(stderr: str) -> str | None:
+    """The value `security find-generic-password -g` prints: `password: "VALUE"`, or `password: 0xHEX  "..."` when
+    the value holds a byte it does not print plainly (its `-w` prints bare hex then, which reads as a value)."""
+    match = re.search(r'^password: (?:0x([0-9A-Fa-f]*)(?:\s.*)?|"(.*)")$', stderr, re.M)
+    if match is None:
+        return "" if re.search(r"^password:\s*$", stderr, re.M) else None
+    if match.group(1) is not None:
+        return bytes.fromhex(match.group(1)).decode("utf-8", "replace")
+    return match.group(2)
+
+
+class MacKeychain:
+    """The login keychain through `security`: a value goes in on standard input, hex-encoded, never in argv."""
+
+    def __init__(self, run: Callable[..., subprocess.CompletedProcess] = subprocess.run) -> None:
+        self.run = run
+
+    def _call(self, args: list[str], stdin: str | None = None) -> subprocess.CompletedProcess:
+        return self.run(["security", *args], input=stdin, capture_output=True, text=True)
+
+    def has(self, service: str, key: str) -> bool:
+        return self._call(["find-generic-password", "-s", service, "-a", key]).returncode == 0
+
+    def get(self, service: str, key: str) -> str | None:
+        found = self._call(["find-generic-password", "-s", service, "-a", key, "-g"])
+        return _mac_password(found.stderr) if found.returncode == 0 else None
+
+    def put(self, service: str, key: str, value: str) -> None:
+        line = f"add-generic-password -U -s {service} -a {key} -l agent-guides:{service} -X {value.encode().hex()}\n"
+        if self._call(["-i"], line).returncode != 0 or not self.has(service, key):
+            raise SecretError(f"{key}: the keychain did not store it")
+
+    def delete(self, service: str, key: str) -> bool:
+        return self._call(["delete-generic-password", "-s", service, "-a", key]).returncode == 0
+
+
+class SecretToolKeychain:
+    """The Secret Service (GNOME Keyring, KWallet) through `secret-tool`: a value goes in on standard input."""
+
+    def __init__(self, run: Callable[..., subprocess.CompletedProcess] = subprocess.run) -> None:
+        self.run = run
+
+    def _call(self, args: list[str], stdin: str | None = None) -> subprocess.CompletedProcess:
+        return self.run(["secret-tool", *args], input=stdin, capture_output=True, text=True)
+
+    def get(self, service: str, key: str) -> str | None:
+        found = self._call(["lookup", "service", service, "account", key])
+        return found.stdout if found.returncode == 0 else None
+
+    def has(self, service: str, key: str) -> bool:
+        return self.get(service, key) is not None
+
+    def put(self, service: str, key: str, value: str) -> None:
+        if self._call(["store", f"--label=agent-guides:{service}", "service", service, "account", key],
+                      value).returncode != 0:
+            raise SecretError(f"{key}: the Secret Service did not store it")
+
+    def delete(self, service: str, key: str) -> bool:
+        return self._call(["clear", "service", service, "account", key]).returncode == 0
+
+
+class FileKeychain:
+    """Where neither keychain exists: one dotenv file per service under this machine's agent-guides folder, outside
+    every repository, the file `0o600` and its folder `0o700`."""
+
+    def _source(self, service: str) -> DotenvSource:
+        return DotenvSource(_private_dir(_secrets_dir()) / f"{service}.env")
+
+    def get(self, service: str, key: str) -> str | None:
+        return self._source(service).get(key)
+
+    def has(self, service: str, key: str) -> bool:
+        return self.get(service, key) is not None
+
+    def put(self, service: str, key: str, value: str) -> None:
+        self._source(service).set(key, value)
+
+    def delete(self, service: str, key: str) -> bool:
+        return self._source(service).remove(key)
+
+
+def keychain_backend(platform: str | None = None, which: Callable[[str], str | None] | None = None) -> object:
+    """This machine's keychain: macOS's, else the Secret Service, else the private file."""
+    platform, which = platform or sys.platform, which or shutil.which
+    if platform == "darwin" and which("security"):
+        return MacKeychain()
+    if which("secret-tool"):
+        return SecretToolKeychain()
+    return FileKeychain()
+
+
+class KeychainSource:
+    """A keychain service as a secret source. The keychain cannot list a service's accounts portably, so the source
+    keeps an index of its keys beside the file keychain: names only, never a value, `0o600`."""
+
+    def __init__(self, service: str, backend: object) -> None:
+        if not SECRET_SERVICE.match(service):
+            raise SecretError(f"`keychain:{service}`: a service is letters, digits, `.`, `_` and `-`")
+        self.service, self.backend = service, backend
+        self.spec, self.label = f"keychain:{service}", f"the keychain service {service}"
+        self.index = _secrets_dir() / f"{service}.keys"
+
+    def _names(self) -> list[str]:
+        try:
+            return [n for n in self.index.read_text(encoding="utf-8").split() if SECRET_KEY.match(n)]
+        except FileNotFoundError:
+            return []
+
+    def _write_names(self, names: list[str]) -> None:
+        _private_dir(self.index.parent)
+        _write_private(self.index, "".join(f"{n}\n" for n in sorted(set(names))))
+
+    def keys(self) -> dict[str, bool]:
+        return {name: self.backend.has(self.service, name) for name in self._names()}
+
+    def get(self, key: str) -> str | None:
+        return self.backend.get(self.service, key)
+
+    def values(self) -> dict[str, str]:
+        found = {name: self.get(name) for name in self._names()}
+        return {name: value for name, value in found.items() if value is not None}
+
+    def set(self, key: str, value: str) -> None:
+        self.backend.put(self.service, key, value)
+        self._write_names([*self._names(), key])
+
+    def remove(self, key: str) -> bool:
+        names = self._names()
+        removed = self.backend.delete(self.service, key) or key in names
+        self._write_names([n for n in names if n != key])
+        return removed
+
+    def rename(self, old: str, new: str) -> None:
+        value = self.get(old)
+        if value is None:
+            raise SecretError(f"{old} is not in {self.label}")
+        if self.backend.has(self.service, new):
+            raise SecretError(f"{new} is already in {self.label}; remove it first")
+        self.set(new, value)
+        self.remove(old)
+
+
+def secret_source(spec: str, cwd: Path | None = None, backend: object | None = None) -> "DotenvSource | KeychainSource":
+    """`keychain:SERVICE`, or a dotenv file's path (relative to `cwd`)."""
+    if spec.startswith("keychain:"):
+        return KeychainSource(spec.removeprefix("keychain:"), backend or keychain_backend())
+    path = Path(os.path.expanduser(spec))
+    return DotenvSource(Path(os.path.abspath(path if path.is_absolute() else (cwd or Path.cwd()) / path)))
+
+
+def _applescript_text(text: str) -> str:
+    return '"' + text.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def secret_prompt(text: str) -> str | None:
+    """The value the owner types into a hidden-input dialog, or None when they cancel. macOS: `osascript`; Linux:
+    `zenity` or `kdialog`; else the terminal's hidden read, only when there is a terminal. Never a visible read."""
+    def dialog(argv: list[str]) -> str | None:
+        answer = subprocess.run(argv, capture_output=True, text=True)
+        return answer.stdout.removesuffix("\n") if answer.returncode == 0 else None
+
+    if sys.platform == "darwin" and shutil.which("osascript"):
+        return dialog(["osascript", "-e", f"text returned of (display dialog {_applescript_text(text)} default answer "
+                                          '"" with hidden answer with title "agent-guides secret" '
+                                          'buttons {"Cancel", "Store"} default button "Store")'])
+    if shutil.which("zenity"):
+        return dialog(["zenity", "--password", "--title", f"agent-guides secret: {text}"])
+    if shutil.which("kdialog"):
+        return dialog(["kdialog", "--title", "agent-guides secret", "--password", text])
+    if sys.stdin.isatty():
+        import getpass
+        try:
+            return getpass.getpass(f"{text}: ")
+        except (EOFError, KeyboardInterrupt):
+            return None
+    raise SecretError("no dialog on this machine and no terminal: the owner runs `bundle.py secret ask` in a terminal")
+
+
+def _secret_session_file(session: str) -> Path:
+    return _secrets_dir() / "sessions" / f"{re.sub(r'[^A-Za-z0-9._-]', '_', session)[:100]}.txt"
+
+
+def _secret_remembered(session: str) -> list[str]:
+    """The sources a session named (`keychain:SERVICE` or a file's absolute path): never a value."""
+    try:
+        return [line for line in _secret_session_file(session).read_text(encoding="utf-8").splitlines() if line]
+    except (FileNotFoundError, ValueError):
+        return []
+
+
+def _secret_remember(specs: list[str], session: str | None = None, clock: Callable[[], float] = time.time) -> None:
+    """Add sources to a session's record, so the redaction hook reads them after every later command; drop the
+    records older than `SECRET_SESSION_DAYS`."""
+    session = session if session is not None else os.environ.get("CLAUDE_CODE_SESSION_ID", "")
+    if not session or not specs:
+        return
+    path = _secret_session_file(session)
+    folder = _private_dir(path.parent)
+    for old in folder.glob("*.txt"):
+        try:
+            if old != path and old.stat().st_mtime < clock() - SECRET_SESSION_DAYS * DAY_SECONDS:
+                old.unlink()
+        except OSError:
+            continue
+    known = _secret_remembered(session)
+    _write_private(path, "".join(f"{s}\n" for s in dict.fromkeys([*known, *specs])))
+
+
+def _secret_key(key: str) -> str:
+    if not SECRET_KEY.match(key):
+        raise SecretError(f"`{key}`: a key is letters, digits, `_`, `.` and `-`, starting with a letter or `_`")
+    return key
+
+
+def secret_main(argv: list[str], backend: object | None = None, prompter: Callable[[str], str | None] | None = None,
+                runner: Callable[..., subprocess.CompletedProcess] | None = None,
+                clock: Callable[[], float] = time.time) -> int:
+    """`bundle.py secret`. Prints keys, whether each is set, and what changed; never a value or its length."""
+    if not argv or argv[0] in ("-h", "--help"):
+        print(SECRET_USAGE, file=sys.stdout if argv else sys.stderr)
+        return 0 if argv else 2
+    action, rest = argv[0], argv[1:]
+    try:
+        if action == "run":
+            if "--" not in rest:
+                raise SecretError("`run` names its command after `--`: `secret run SOURCE... -- CMD...`")
+            at = rest.index("--")
+            specs, cmd = rest[:at], rest[at + 1:]
+            if not specs or not cmd:
+                raise SecretError("`run` takes at least one source before `--` and a command after it")
+            sources = [secret_source(s, backend=backend) for s in specs]
+            env = dict(os.environ)
+            for source in sources:
+                env.update(source.values())
+            _secret_remember([s.spec for s in sources], clock=clock)
+            try:
+                code = (runner or subprocess.run)(cmd, env=env).returncode
+            except FileNotFoundError:
+                print(f"  x secret run: {cmd[0]}: no such program", file=sys.stderr)
+                return 127
+            except PermissionError:
+                print(f"  x secret run: {cmd[0]}: not executable", file=sys.stderr)
+                return 126
+            return 128 - code if code < 0 else code
+        arity = {"keys": 1, "ask": 2, "rm": 2, "mv": 3}.get(action)
+        if arity is None or len(rest) != arity:
+            print(SECRET_USAGE, file=sys.stderr)
+            return 2
+        source = secret_source(rest[0], backend=backend)
+        if action == "keys":
+            keys = source.keys()
+            _secret_remember([source.spec], clock=clock)
+            for key, present in keys.items():
+                print(f"{key}  {'set' if present else 'empty' if isinstance(source, DotenvSource) else 'not set'}")
+            return 0
+        key = _secret_key(rest[1])
+        if action == "ask":
+            value = (prompter or secret_prompt)(
+                f"Type the value of {key} for {source.label}. It is stored there and handed only to a command run "
+                "by `bundle.py secret run`; the agent never sees it.")
+            if not value:
+                print(f"{key} unchanged: {'nothing was typed' if value == '' else 'the dialog was cancelled'}")
+                return 1
+            source.set(key, value)
+            _secret_remember([source.spec], clock=clock)
+            print(f"{key} stored")
+            return 0
+        if action == "rm":
+            print(f"{key} removed" if source.remove(key) else f"{key} was not in {source.label}")
+            return 0
+        source.rename(key, _secret_key(rest[2]))
+        _secret_remember([source.spec], clock=clock)
+        print(f"{key} renamed {rest[2]}")
+        return 0
+    except SecretError as refusal:
+        print(f"  x secret: {refusal}", file=sys.stderr)
+        return 2
+
+
+def secret_forms(value: str) -> list[str]:
+    """The spellings of a value the redaction replaces, longest first: the value, its JSON-escaped and URL forms, its
+    hex and its base64 (standard and URL-safe, padded or not, and the part that stays the same wherever the value sits
+    inside a longer base64 text, such as `user:VALUE` in a basic authorization). None for a value shorter than
+    `SECRET_MIN` characters: it would match unrelated text everywhere, so it is a stated limit, never redacted."""
+    import base64
+    from urllib.parse import quote, quote_plus
+    if len(value) < SECRET_MIN:
+        return []
+    raw = value.encode("utf-8")
+    forms = {value, quote(value, safe=""), quote(value), quote_plus(value), raw.hex(), raw.hex().upper(),
+             json.dumps(value)[1:-1], json.dumps(value, ensure_ascii=False)[1:-1]}
+    for encode in (base64.b64encode, base64.urlsafe_b64encode):
+        whole = encode(raw).decode()
+        forms |= {whole, whole.rstrip("=")}
+        for shift in range(3):
+            text = encode(b"\0" * shift + raw).decode()
+            forms.add(text[-(-8 * shift // 6):8 * (shift + len(raw)) // 6])
+    return sorted((f for f in forms if f), key=lambda f: (-len(f), f))
+
+
+def redact_secrets(text: str, values: dict[str, str]) -> str:
+    """Every spelling of every value replaced by `[secret:NAME]`, in one pass, so a label is never rewritten."""
+    names: dict[str, str] = {}
+    for name, value in values.items():
+        for form in secret_forms(value) if value else []:
+            names.setdefault(form, name)
+    if not names:
+        return text
+    pattern = re.compile("|".join(re.escape(f) for f in sorted(names, key=lambda f: (-len(f), f))))
+    return pattern.sub(lambda m: f"[secret:{names[m.group(0)]}]", text)
+
+
+def _redact_value(value: object, values: dict[str, str]) -> object:
+    if isinstance(value, str):
+        return redact_secrets(value, values)
+    if isinstance(value, dict):
+        return {k: _redact_value(v, values) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_redact_value(v, values) for v in value]
+    return value
+
+
+def secret_specs_in(command: str, cwd: Path) -> list[str]:
+    """The sources a command line hands to `bundle.py secret`, as `_secret_remember` keeps them."""
+    tokens, out = _guard_tokens(command), []
+    for i, token in enumerate(tokens):
+        if Path(token).name != "bundle.py" or tokens[i + 1:i + 2] != ["secret"] or i + 2 >= len(tokens):
+            continue
+        action, words = tokens[i + 2], []
+        for word in tokens[i + 3:]:
+            if word in _OPERATORS or word == "--":
+                break
+            words.append(word)
+        for word in words if action == "run" else words[:1] if action in ("keys", "ask", "rm", "mv") else []:
+            if "$" in word or "`" in word:
+                continue
+            try:
+                out.append(secret_source(word, cwd, backend=FileKeychain()).spec)
+            except SecretError:
+                continue
+    return list(dict.fromkeys(out))
+
+
+_STRUCTURE_KEYS = {"type", "filePath", "file_path", "isImage", "interrupted", "mode", "numLines", "startLine"}
+
+
+def _withheld(response: object, reason: str) -> str:
+    """The redaction failing closed: every text of the output replaced by a notice, its structure kept."""
+    notice = f"[output withheld by the secret redaction: {reason}]"
+
+    def walk(value: object, key: str = "") -> object:
+        if isinstance(value, str):
+            return value if key in _STRUCTURE_KEYS else notice
+        if isinstance(value, dict):
+            return {k: walk(v, k) for k, v in value.items()}
+        if isinstance(value, list):
+            return [walk(v) for v in value]
+        return value
+
+    return json.dumps({"hookSpecificOutput": {"hookEventName": "PostToolUse",
+                                              "updatedToolOutput": walk(response if response is not None else "")}})
+
+
+def hook_redact(repo: Path, event: dict) -> str:
+    """PostToolUse on the tools that show the model text (Bash, Read, Grep, a background command's output;
+    `d-5ed7e8-737376`): the output with every value of the sources a Bash command named and of every source the
+    session used replaced by `[secret:NAME]`, in the host's `updatedToolOutput`, the output's shape kept. The values
+    are read again from their sources at each call, so none is stored here. It fails closed: a source it cannot read,
+    or a redaction that fails, withholds the whole output behind a notice naming why; a source is remembered only once
+    it was read.
+
+    Best effort, and said so: a value transformed otherwise (cut, reversed, compressed, another encoding) passes; a
+    value shorter than `SECRET_MIN` characters is never redacted; a source the session never named through
+    `bundle.py secret` is not read; the host's own logs keep the original."""
+    response = event.get("tool_response")
+    if response is None:
+        return ""
+    try:
+        tool_input = _as_dict(event.get("tool_input"))
+        command = str(tool_input.get("command") or "") if event.get("tool_name") == "Bash" else ""
+        named = secret_specs_in(command, Path(event.get("cwd") or repo))
+        session = str(event.get("session_id") or "")
+        specs = list(dict.fromkeys([*named, *(_secret_remembered(session) if session else [])]))
+        values: dict[str, str] = {}
+        failed: list[str] = []
+        for spec in specs:
+            try:
+                values.update(secret_source(spec).values())
+            except Exception:
+                failed.append(spec)
+        if session:
+            _secret_remember([s for s in named if s not in failed], session)
+        if failed:
+            return _withheld(response, f"the secret source {', '.join(failed)} could not be read; fix or remove it")
+        if not values:
+            return ""
+        replaced = _redact_value(response, values)
+    except Exception as exc:
+        return _withheld(response, f"the redaction failed ({type(exc).__name__})")
+    if replaced == response:
+        return ""
+    return json.dumps({"hookSpecificOutput": {"hookEventName": "PostToolUse", "updatedToolOutput": replaced}})
 
 
 
 GUARD_PROTECTED = ("main",)
 GUARD_PATHS = (".claude/hooks/", ".claude/settings.json", ".claude/settings.local.json", ".githooks/")
-GUARD_FALLBACK = (" || printf '%s\\n' '{\"hookSpecificOutput\": {\"hookEventName\": \"PreToolUse\", \"permissionDecision\": \"ask\", \"permissionDecisionReason\": \"guard: it could not run here (an interpreter older than 3.11, or no python3); the owner decides\"}}'")
+GUARD_FALLBACK = (" || printf '%s\\n' '{\"hookSpecificOutput\": {\"hookEventName\": \"PreToolUse\", \"permissionDecision\": \"ask\", \"permissionDecisionReason\": \"guard: neither this repository\\u0027s tool nor its last working copy could start (no python3 of 3.11 or newer, or a tool that does not parse, such as one left mid-merge); the owner decides\"}}'")
 GUARD_BUDGET = 8.0
 SECRET_TEXT = re.compile(
     r"(?<![\w\\])(?:\.ssh(?=/|$|[^\w.-])|\.aws/(?:credentials|config)(?![\w.-])|\.config/gcloud(?![\w.-])"
-    r"|\.docker/config\.json|\.config/containers/auth\.json"
-    r"|\.env(?!\.(?:example|sample|template|dist)(?![\w.-]))(?:\.[\w-]+)?(?![\w.-]))")
+    r"|\.docker/config\.json|\.config/containers/auth\.json|\.config/agent-guides/secrets(?![\w.-])"
+    r"|\.env(?:rc)?(?!\.(?:example|sample|template|dist)(?![\w.-]))(?:\.[\w-]+)?(?![\w.-]))")
 SECRET_PATH = re.compile(r"(?:^|/)(?:" + SECRET_TEXT.pattern + r")\S*$")
 _SHELLS = {"sh", "bash", "zsh", "dash", "ksh", "fish"}
 _INTERPRETERS = re.compile(r"^(?:python[\d.]*|node|ruby|perl|php|deno|bun)$")
@@ -5266,6 +6558,10 @@ GUARD_SUBST = "${__guard_subst__}"
 GUARD_FETCH = "${__guard_fetch__}"
 _GIT_ENV_HOOKS = re.compile(r"(?i)\bGIT_CONFIG_(?:KEY_\d+|PARAMETERS)=\S*core\.hookspath")
 _GREPS = {"grep", "egrep", "fgrep", "rg", "ag", "ack"}
+_ENV_PRINTERS = {"env", "printenv", "set", "export", "declare", "typeset", "eval", "source", ".", "compgen", "exec"}
+_ENV_READERS = {"awk": "`ENVIRON`", "gawk": "`ENVIRON`", "mawk": "`ENVIRON`", "nawk": "`ENVIRON`",
+                "jq": "`env` and `$ENV`", "gojq": "`env` and `$ENV`", "yq": "`env` and `$ENV`",
+                "ps": "a process's environment (`ps e`)"}
 
 
 def _guard_heredocs(text: str) -> tuple[str, list[tuple[str, str]]]:
@@ -5652,7 +6948,74 @@ def _guard_discard(sub: str, rest: list[str], cwd: Path) -> list[tuple[str, str]
     return []
 
 
-def _guard_names_secret(name: str, args: list[str]) -> bool:
+def _guard_secret_dirs(resolved: bool = True) -> list[Path]:
+    """The folders of `bundle.py secret`'s file keychain and index: this machine's, and the default one; as the disk
+    resolves them, or also as spelt (a glob is matched against both)."""
+    given = (_secrets_dir(), Path.home() / ".config/agent-guides/secrets")
+    found = [Path(os.path.realpath(d)) for d in given]
+    return found if resolved else list(dict.fromkeys(found + [Path(os.path.normpath(d)) for d in given]))
+
+
+def _guard_glob_reaches(pattern: Path, folder: Path) -> bool:
+    """Whether a glob, segment by segment, could expand to the folder or a path inside it."""
+    want, have = folder.parts, pattern.parts
+    return len(have) >= len(want) and all(fnmatch.fnmatchcase(w, h) for w, h in zip(want, have))
+
+
+_SECRET_NAMES = (".env", ".envrc", ".env.local", ".ssh", ".aws", ".docker")
+
+
+def _guard_secret_spot(word: str, cwd: Path, local: dict[str, str] | None = None) -> bool:
+    """Whether a path names a secret once normalised (`.`, `..`, `//`, a link, the folder `cd` left), or a glob could
+    expand to one: a hidden name's pattern that matches a secret's name, or a match on the disk now."""
+    expanded = _guard_expand(word, local)
+    if expanded is None or "\n" in expanded or len(expanded) > 4096:
+        return False
+    candidates = [expanded]
+    if re.search(r"[*?\[]", expanded):
+        if any(part.startswith(".") and re.search(r"[*?\[]", part) and any(
+                fnmatch.fnmatchcase(n, part) for n in _SECRET_NAMES) for part in Path(expanded).parts):
+            return True
+        spelt = Path(os.path.normpath(cwd / expanded))
+        if any(_guard_glob_reaches(spelt, d) for d in _guard_secret_dirs(resolved=False)):
+            return True
+        pattern = expanded if Path(expanded).is_absolute() else str(Path(glob.escape(str(cwd))) / expanded)
+        candidates += glob.glob(pattern)[:200]
+    for candidate in candidates:
+        path = Path(os.path.realpath(cwd / candidate))
+        if SECRET_TEXT.search(path.as_posix()) or any(path.is_relative_to(d) for d in _guard_secret_dirs()):
+            return True
+    return False
+
+
+_GIT_READERS = {"show", "cat-file", "grep", "blame", "annotate", "diff", "difftool", "archive"}
+_GIT_PATCH = {"-p", "-u", "--patch", "--patch-with-stat", "--patch-with-raw", "--full-diff"}
+
+
+def _guard_git_reads_secret(args: list[str]) -> bool:
+    """Whether git prints a dotenv or other secret file's content: a `REV:path` (or `:path`) naming one, or a path
+    given to a subcommand that prints content (`show`, `cat-file`, `grep`, `blame`, `diff`, `log -p`)."""
+    i = 0
+    while i < len(args) and args[i].startswith("-"):
+        i += 2 if args[i] in ("-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env") else 1
+    if i >= len(args):
+        return False
+    sub, rest = args[i], args[i + 1:]
+    log = sub in ("log", "whatchanged") and any(w in _GIT_PATCH or re.fullmatch(r"-[A-Za-z]*p[A-Za-z]*", w)
+                                                for w in rest)
+    if sub not in _GIT_READERS and not log:
+        return False
+    for word in rest:
+        if word.startswith("-") and word != "-":
+            continue
+        path = word.rsplit(":", 1)[-1] if ":" in word else word
+        if path and SECRET_TEXT.search(path):
+            return True
+    return False
+
+
+def _guard_names_secret(name: str, args: list[str], cwd: Path | None = None,
+                        local: dict[str, str] | None = None) -> bool:
     """Whether a command names a secret as something to read. What `echo`, `printf` and git write or name is data, and
     so is a search's pattern or glob; a word with spaces counts only when it ends in a secret's path."""
     if name in ("echo", "printf", "git", ":", "true"):
@@ -5676,6 +7039,8 @@ def _guard_names_secret(name: str, args: list[str]) -> bool:
             if SECRET_PATH.search(word):
                 return True
         elif any(SECRET_TEXT.search(part) for part in word.split("=")):
+            return True
+        elif cwd is not None and not word.startswith("-") and _guard_secret_spot(word, cwd, local):
             return True
     return False
 
@@ -5744,6 +7109,157 @@ def _guard_reads_program(name: str, args: list[str]) -> bool:
     return True
 
 
+def _guard_keychain_dump(name: str, args: list[str]) -> bool:
+    """Whether a command prints a keychain's values: `security find-*-password -w` or `-g`, `dump-keychain`, `export`,
+    its interactive mode (commands read from standard input); `secret-tool lookup` or `search`."""
+    if name == "secret-tool":
+        return bool(args) and args[0] in ("lookup", "search")
+    if name != "security":
+        return False
+    i = 0
+    while i < len(args) and args[i].startswith("-"):
+        if "i" in args[i][1:] and not args[i].startswith("--"):
+            return True
+        i += 2 if args[i] == "-p" else 1
+    if i >= len(args):
+        return False
+    sub, rest = args[i], args[i + 1:]
+    if sub in ("dump-keychain", "export", "interactive"):
+        return True
+    return sub.startswith("find-") and sub.endswith("-password") and any(
+        w.startswith("-") and not w.startswith("--") and set(w[1:]) & {"w", "g"} for w in rest)
+
+
+def _guard_expands(word: str) -> bool:
+    """Whether a word's value is known only when the shell runs it: a variable, a backtick, a substitution."""
+    return "$" in word or "`" in word
+
+
+def _guard_bundle_call(name: str, args: list[str]) -> list[str] | None:
+    """The words after the bundle's tool when a command runs a file named `bundle.py` (directly or through `python`),
+    or None. A script word the shell expands, followed by `secret`, counts as the tool: its subcommand then reads as
+    an expansion, which is refused."""
+    if name == "bundle.py":
+        return args
+    if not re.fullmatch(r"python[\d.]*", name):
+        return None
+    i = 0
+    while i < len(args) and args[i].startswith("-"):
+        if args[i] == "-" or (not args[i].startswith("--") and set(args[i][1:]) & {"c", "m"}):
+            return None
+        i += 2 if args[i] in ("-W", "-X") else 1
+    if i >= len(args):
+        return None
+    if _guard_expands(args[i]) and "secret" in args[i + 1:]:
+        return [GUARD_SUBST, *args[i + 1:]]
+    return args[i + 1:] if Path(args[i]).name == "bundle.py" else None
+
+
+_INLINE_FLAGS = {"bun": {"-e", "--eval", "-p", "--print"}, "deno": {"eval", "repl"}, "lua": {"-e", "-"},
+                 "luajit": {"-e", "-"}, "rscript": {"-e", "--expr"}, "osascript": {"-e"},
+                 "pwsh": {"-c", "-command", "-encodedcommand", "-ec", "-e"},
+                 "powershell": {"-c", "-command", "-encodedcommand", "-ec", "-e"}}
+_STDIN_PROGRAMS = {"-", "/dev/stdin", "/dev/fd/0"}
+_GIT_RUNS = ("core.pager", "pager.", "alias.", "core.sshcommand", "core.editor", "core.fsmonitor", "sequence.editor",
+             "diff.external", "core.hookspath")
+_UV_VALUED = {"--with", "--python", "-p", "--from", "--env-file", "--directory", "--project", "--group", "--extra",
+              "--with-requirements", "--index", "--index-url"}
+
+
+def _guard_after_flags(args: list[str], valued: set[str] = frozenset()) -> list[str]:
+    """The words after a program's leading flags, a valued flag's value skipped."""
+    i = 0
+    while i < len(args) and args[i].startswith("-"):
+        i += 2 if args[i] in valued else 1
+    return args[i:]
+
+
+def _guard_secret_command(cmd: list[str]) -> str | None:
+    """Why `secret run`'s command would print the values it is handed, or None: a shell, an environment printer, an
+    interpreter given its program inline or on standard input, a program whose own language reads the
+    environment. A script file it runs is not read here; the redaction hook is the net behind it."""
+    words, through = _guard_unwrap(list(cmd))
+    if not words:
+        return "`env` with no command, which prints the environment" if "env" in through else "no command"
+    name, args = Path(words[0]).name, words[1:]
+    low = name.lower()
+    inline = "with its program inline or on standard input, which can print them"
+    if name in _SHELLS:
+        return f"a shell (`{name}`), which expands them into what it prints"
+    if name in _ENV_PRINTERS:
+        return f"`{name}`, which prints the environment"
+    if _INTERPRETERS.match(name) or low in _INLINE_FLAGS:
+        if (_INTERPRETERS.match(name) and (_guard_inline_program(name, args) is not None
+                                           or _guard_reads_program(name, args))):
+            return f"`{name}` {inline}"
+        if low in _INLINE_FLAGS and (not args and low in ("osascript", "pwsh", "powershell") or any(
+                a.lower().split("=", 1)[0] in _INLINE_FLAGS[low] for a in args)):
+            return f"`{name}` {inline}"
+        if any(a in ("-p", "--print", "--eval") or a.startswith(("--print=", "--eval=")) or a in _STDIN_PROGRAMS
+               for a in args):
+            return f"`{name}` {inline}"
+    if name in _ENV_READERS:
+        return f"`{name}`, whose program reads {_ENV_READERS[name]}"
+    if any("/proc/" in w and re.search(r"env|[*?\[]", w.split("/proc/", 1)[1]) for w in words):
+        return "a read of a process's `environ`"
+    if name == "find":
+        for at, word in enumerate(args):
+            if word in ("-exec", "-execdir", "-ok", "-okdir"):
+                inner = args[at + 1:]
+                ends = [k for k, w in enumerate(inner) if w in (";", "\\;", "+")]
+                inner = inner[:ends[0]] if ends else inner
+                why = _guard_secret_command(inner) if inner else None
+                if why:
+                    return why
+        return None
+    if name == "script":
+        if any(a == "-c" or (a.startswith("-") and not a.startswith("--") and "c" in a[1:]) for a in args):
+            return "`script -c`, which runs its command through a shell"
+        rest = _guard_after_flags(args, {"-F", "-t", "-T", "-E", "-I", "-O", "-B", "-m"})[1:]
+        return _guard_secret_command(rest) if rest else "`script` with no command, which starts a shell"
+    if name == "busybox":
+        return _guard_secret_command(args) if args else None
+    if name in ("npx", "bunx", "pnpx"):
+        if any(a in ("-c", "--call") or a.startswith("--call=") for a in args):
+            return f"`{name} -c`, which runs its command through a shell"
+        rest = _guard_after_flags(args, {"-p", "--package"})
+        return _guard_secret_command(rest) if rest else None
+    if name == "uv" and args[:1] == ["run"]:
+        rest = _guard_after_flags(args[1:], _UV_VALUED)
+        return _guard_secret_command(rest) if rest else None
+    if name == "git":
+        configs = [args[k + 1] for k, a in enumerate(args[:-1]) if a in ("-c", "--config-env")]
+        configs += [a[2:] for a in args if a.startswith("-c") and len(a) > 2]
+        if any(c.lower().startswith(_GIT_RUNS) for c in configs):
+            return "`git -c` with a setting that runs a command (a pager, an alias, an editor)"
+    return None
+
+
+def _guard_secret(rest: list[str], cwd: Path, repo: Path, raw: str, local: dict[str, str] | None,
+                  stdin_file: bool) -> list[tuple[str, str]]:
+    """`bundle.py secret`: its sources are read by the tool, which prints no value, so naming a dotenv file passes;
+    `run`'s command after `--` is checked as any command is, and refused when it would print the environment."""
+    named = rest[1:rest.index("--")] if rest[:1] == ["run"] and "--" in rest else rest[1:2]
+    for spec in named:
+        if not (spec.startswith("keychain:") or DOTENV_NAME.match(Path(spec).name)):
+            return [("deny", f"`{spec}` is not a secret source: a source is `keychain:SERVICE` or a file named like a "
+                             "dotenv file (`.env`, `.env.*`, `*.env`, `.envrc`) (`d-5ed7e8-89b299`)")]
+    if rest[:1] != ["run"]:
+        return []
+    if "--" not in rest:
+        return [("deny", "`secret run` names its command after `--` (`secret run SOURCE... -- CMD...`), so the "
+                         "guard can read it")]
+    at = rest.index("--")
+    cmd = rest[at + 1:]
+    if not cmd or at < 2:
+        return [("deny", "`secret run` takes a source before `--` and a command after it")]
+    why = _guard_secret_command(cmd)
+    if why:
+        return [("deny", f"`secret run` would hand the values to {why}, and they would reach the output "
+                         "(`d-5ed7e8-737376`); run the program or a script file that uses them")]
+    return _guard_simple(cmd, cwd, repo, raw, local, stdin_file)
+
+
 def _guard_simple(words: list[str], cwd: Path, repo: Path, raw: str,
                   local: dict[str, str] | None = None, stdin_file: bool = False) -> list[tuple[str, str]]:
     """The findings for one simple command, already split from its operators and redirections."""
@@ -5755,7 +7271,16 @@ def _guard_simple(words: list[str], cwd: Path, repo: Path, raw: str,
     secret = ("deny", "a secret is never read by the agent (`d-5ed7e8-ed03e4`); ask the owner for what it holds")
     fetched = ("deny", "a download run as a program runs code nobody read (`d-5ed7e8-d58e6a`); download it, read it, "
                        "then run it")
-    if _guard_names_secret(name, args):
+    tool = _guard_bundle_call(name, args)
+    if tool is not None and ((tool[:1] and _guard_expands(tool[0]))
+                             or (tool[:1] == ["secret"] and any(_guard_expands(w) for w in tool))):
+        return [("deny", "the bundle's tool runs a literal subcommand, and a `secret` call holds no `$`, backtick or "
+                         "substitution: the guard reads the act, and a value known only when the shell runs it "
+                         "could be any act (`d-5ed7e8-737376`); spell it out")]
+    if tool is not None and tool[:1] == ["secret"]:
+        return _guard_secret(tool[1:], cwd, repo, raw, local, stdin_file)
+    if (_guard_names_secret(name, args, cwd, local) or _guard_keychain_dump(name, args)
+            or (name == "git" and _guard_git_reads_secret(args))):
         found.append(secret)
     if "prefs" in args and "push_main" in args[args.index("prefs"):]:
         found.append(("ask", "who pushes `main` on this machine is the owner's to set (`d-5ed7e8-2a5a73`)"))
@@ -5783,7 +7308,9 @@ def _guard_simple(words: list[str], cwd: Path, repo: Path, raw: str,
             w in ("--recursive", "-r", "-R") or (re.match(r"^-[a-zA-Z]+$", w) and set(w[1:]) & {"r", "R"})
             for w in args if name != "find")
         home, root = Path(os.path.realpath(Path.home())), Path("/")
-        if recursive and any(_guard_path(w, cwd) in (home, root) for w in args if not w.startswith("-")):
+        searched = [p for p in (_guard_path(w, cwd) for w in args if not w.startswith("-")) if p is not None]
+        if recursive and any(p in (home, root) or any(d.is_relative_to(p) for d in _guard_secret_dirs())
+                             for p in searched):
             found.append(("deny", "a recursive search over the home folder or the root reads every secret on the "
                                   "machine (`d-5ed7e8-ed03e4`); search the repository"))
     elif name in ("curl", "wget"):
@@ -6147,6 +7674,33 @@ def guard_verdict(repo: Path, command: str, cwd: Path | None = None) -> tuple[st
     return "", ""
 
 
+def guard_spare() -> Path:
+    """Where the guard keeps a copy of the last version of the tool that ran: outside every repository, so a merge, an
+    edit half made or a checkout cannot break both (2026-12-08: conflict markers left in the repository's copy made
+    every command an owner's question)."""
+    return Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "agent-guides/guard/bundle.py"
+
+
+def refresh_guard_spare() -> None:
+    """Copies this running tool to the spare when it differs in size or time: a tool that is running parses."""
+    spare, me = guard_spare(), Path(__file__)
+    stamp, mine = spare.parent / "VERSION", _tool_version() or ""
+    try:
+        held = stamp.read_text(encoding="utf-8").strip() if stamp.is_file() else ""
+        if spare.is_file() and SEMVER.match(held) and (not SEMVER.match(mine) or semver_key(mine) < semver_key(held)):
+            return
+        if spare.is_file() and spare.read_bytes() == me.read_bytes():
+            return
+        spare.parent.mkdir(parents=True, exist_ok=True)
+        part = spare.with_suffix(".part")
+        part.write_bytes(me.read_bytes())
+        os.replace(part, spare)
+        if SEMVER.match(mine):
+            stamp.write_text(mine + "\n", encoding="utf-8")
+    except OSError:
+        pass
+
+
 def hook_guard(repo: Path, event: dict) -> str:
     """The host's PreToolUse answer for a Bash command, or nothing when the command passes."""
     if event.get("tool_name") != "Bash":
@@ -6232,8 +7786,198 @@ def guard_failures_step(repo: Path) -> "CloseStep":
          "and a fix:"] + [f"  `{c[:160]}`" for c in failed]) if failed else ("none this session",))
 
 
+def repo_wires_hook(repo: Path, event: str) -> bool:
+    """Whether a tool other than the repository's own is running a hook its project settings already wire: the core
+    plugin, installed for the whole machine, in a repository that wires the bundle's hooks itself. One runs, not two."""
+    try:
+        if OWN_REPO.resolve() == repo.resolve():
+            return False
+    except OSError:
+        return False
+    for name in (".claude/settings.json", ".claude/settings.local.json"):
+        try:
+            data = json.loads((repo / name).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        for entries in _as_dict(_as_dict(data).get("hooks")).values():
+            for entry in _as_list(entries):
+                if any(f"hook {event} " in str(_as_dict(h).get("command") or "") + " "
+                       for h in _as_list(_as_dict(entry).get("hooks"))):
+                    return True
+    return False
+
+
+
+QUESTION_TOOL = "AskUserQuestion"
+QUESTIONS_AT_ONCE = 4
+REVIEW_MORE = re.compile(r"\b(review|revisar|ver)\s+m[aá]s\b|\breview more\b", re.I)
+QUESTION_EXEMPT = re.compile(r"\b(pre-?flight|pre-?vuelo|fact|hecho|confirm(a|e)?r?\b)", re.I)
+
+
+def question_refusals(questions: list) -> list[str]:
+    """What principle 15 forbids in one message of questions: too many, or a decision question with no way to
+    ask for more review. The header alone says a question is a fact or a run's opening one."""
+    questions = [q for q in questions if isinstance(q, dict)]
+    out = []
+    if len(questions) > QUESTIONS_AT_ONCE:
+        out.append(f"{len(questions)} questions in one message; the cap is {QUESTIONS_AT_ONCE}: split the batch, never squeeze it")
+    for index, question in enumerate(questions, 1):
+        header = str(question.get("header") or "")
+        labels = " | ".join(str(_as_dict(o).get("label") or "") for o in _as_list(question.get("options")))
+        if not QUESTION_EXEMPT.search(header) and not REVIEW_MORE.search(labels):
+            out.append(f"question {index} ({header or str(question.get('question') or '')[:40]!r}): no *review more* "
+                       "answer among its options; every decision question carries it (a fact question says so in its "
+                       "header) (`d-5ed7e8-0fec6e`)")
+    return out
+
+
+def hook_question(repo: Path, event: dict) -> str:
+    """The host's PreToolUse answer for the question tool: a refusal with its reasons, or nothing."""
+    if event.get("tool_name") != QUESTION_TOOL:
+        return ""
+    refusals = question_refusals(_as_list(_as_dict(event.get("tool_input")).get("questions")))
+    if not refusals:
+        return ""
+    return json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
+                                              "permissionDecisionReason": "; ".join(refusals) + ". Fix the question and "
+                                              "ask again; nothing was shown to the owner."}})
+
+
+def questions_asked(folders: list[Path], session: str) -> dict[str, int]:
+    """One session's questions to the owner, from its transcript: the calls, the questions in them, and how many
+    calls a hook refused or the owner answered. A measure the close reports, never a target."""
+    counts = {"calls": 0, "questions": 0, "refused": 0, "answered": 0}
+    calls: set[str] = set()
+    for folder in folders:
+        for path in sorted(folder.glob(f"{session}.jsonl")):
+            for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+                try:
+                    message = _as_dict(_as_dict(json.loads(line)).get("message"))
+                except ValueError:
+                    continue
+                for item in _as_list(message.get("content")):
+                    item = _as_dict(item)
+                    if item.get("type") == "tool_use" and item.get("name") == QUESTION_TOOL:
+                        calls.add(str(item.get("id")))
+                        counts["calls"] += 1
+                        counts["questions"] += len(_as_list(_as_dict(item.get("input")).get("questions")))
+                    elif item.get("type") == "tool_result" and str(item.get("tool_use_id")) in calls:
+                        counts["refused" if item.get("is_error") else "answered"] += 1
+    return counts
+
+
+
+DELEGATE_TOOLS = ("Agent", "Task")
+DELEGATE_PENDING_S = 60
+DELEGATE_STALE_S = 6 * 60 * 60
+
+
+def _delegate_file(repo: Path) -> Path:
+    """The live count, in the repository's common git folder, so every worktree of a session shares it."""
+    common = Path(git(repo, "rev-parse", "--path-format=absolute", "--git-common-dir").strip())
+    return common / "agent-guides" / "delegates.json"
+
+
+def _delegate_id(raw: object) -> str:
+    """The host names one agent `agent-<id>` at its start and `<id>` at its stop; the bare id is the key."""
+    text = str(raw or "")
+    return text[len("agent-"):] if text.startswith("agent-") else text
+
+
+def _delegate_alive(entry: dict, transcript: Path | None, now: float) -> bool:
+    last = float(entry.get("since") or 0)
+    if transcript is not None:
+        try:
+            last = max(last, transcript.stat().st_mtime)
+        except OSError:
+            pass
+    return now - last <= DELEGATE_STALE_S
+
+
+def hook_delegate(repo: Path, event: dict, now: float | None = None) -> str:
+    """The host's answer at a delegate's launch, start or stop: a refusal when the session already runs the ceiling's
+    number of delegates, the live count when it passes, nothing otherwise."""
+    name = str(event.get("hook_event_name") or "")
+    session = str(event.get("session_id") or "")
+    launching = name in ("PreToolUse", "") and event.get("tool_name") in DELEGATE_TOOLS
+    if not launching and name not in ("SubagentStart", "SubagentStop"):
+        return ""
+    if not session or not (repo / ".agents" / CARRIER_FILE).is_file():
+        return ""
+    ceiling = delegate_ceiling(repo)
+    if launching and ceiling < 1:
+        return ""
+    now = time.time() if now is None else now
+    try:
+        path = _delegate_file(repo)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        lock = open(path.with_suffix(".lock"), "a+", encoding="utf-8")
+    except (OSError, subprocess.CalledProcessError):
+        return ""
+    with lock:
+        try:
+            import fcntl
+            fcntl.flock(lock, fcntl.LOCK_EX)
+        except (ImportError, OSError):
+            pass
+        try:
+            state = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+        except (OSError, ValueError):
+            state = {}
+        state = state if isinstance(state, dict) else {}
+        own = _as_dict(state.get(session))
+        running = {k: _as_dict(v) for k, v in _as_dict(own.get("running")).items()}
+        pending = [float(t) for t in _as_list(own.get("pending")) if isinstance(t, (int, float))]
+        pending = [t for t in pending if now - t <= DELEGATE_PENDING_S]
+        answer = ""
+        if name == "SubagentStart":
+            agent = _delegate_id(event.get("agent_id"))
+            if agent:
+                running[agent] = {"type": str(event.get("agent_type") or "?"), "since": now}
+                pending = pending[1:]
+        elif name == "SubagentStop":
+            running.pop(_delegate_id(event.get("agent_id")), None)
+        elif launching:
+            folder = Path(str(event.get("transcript_path") or "")).with_suffix("") / "subagents" \
+                if event.get("transcript_path") else None
+            running = {k: v for k, v in running.items()
+                       if _delegate_alive(v, folder / f"agent-{k}.jsonl" if folder else None, now)}
+            count = len(running) + len(pending)
+            kinds = ", ".join(f"{n} {t}" for t, n in sorted(collections.Counter(
+                str(v.get("type") or "?") for v in running.values()).items()))
+            if count >= ceiling:
+                answer = json.dumps({"hookSpecificOutput": {
+                    "hookEventName": "PreToolUse", "permissionDecision": "deny",
+                    "permissionDecisionReason": (
+                        f"{count} delegates already run in this session ({kinds or 'launched in this message'}), "
+                        f"the ceiling this repository declares in carrier.toml [delegates] at_once is {ceiling}. "
+                        "Wait for one to finish (its notification says so) and launch this one then, or do it in "
+                        "the main thread; only the owner raises the ceiling.")}})
+            else:
+                pending.append(now)
+                answer = json.dumps({"hookSpecificOutput": {
+                    "hookEventName": "PreToolUse",
+                    "additionalContext": f"Delegates: this launch makes {count + 1} of {ceiling} running in this "
+                                         f"session" + (f" (already: {kinds})" if kinds else "") + "."}})
+        if running or pending:
+            state[session] = {"running": running, "pending": pending}
+        else:
+            state.pop(session, None)
+        for other in [s for s in state if s != session]:
+            entries = _as_dict(_as_dict(state[other]).get("running"))
+            held = [t for t in _as_list(_as_dict(state[other]).get("pending"))
+                    if isinstance(t, (int, float)) and now - t <= DELEGATE_PENDING_S]
+            if not held and not any(_delegate_alive(_as_dict(v), None, now) for v in entries.values()):
+                state.pop(other)
+        try:
+            path.write_text(json.dumps(state), encoding="utf-8")
+        except OSError:
+            pass
+    return answer
+
+
 HOOKS = {"session-start": hook_session_start, "prompt": hook_prompt, "after-edit": hook_after_edit, "stop": hook_stop,
-         "guard": hook_guard}
+         "guard": hook_guard, "question": hook_question, "redact": hook_redact, "delegate": hook_delegate}
 
 
 def hook_output(name: str, text: str) -> str:
@@ -6242,9 +7986,7 @@ def hook_output(name: str, text: str) -> str:
         return ""
     if name == "after-edit":
         return json.dumps({"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": text}})
-    if name == "stop":
-        return json.dumps({"decision": "block", "reason": text})
-    if name == "guard":
+    if name in ("stop", "guard", "delegate"):
         return text
     return text
 
@@ -6255,6 +7997,58 @@ class CloseStep:
     name: str
     failed: bool
     lines: tuple[str, ...]
+
+
+def stop_blocks(failed: list[CloseStep]) -> bool:
+    """Whether the stop holds the session: a real leak only (`d-5ed7e8-37c343`), never a proposal's warning, which the
+    home's intake holds and the agent answers itself."""
+    return any(line.startswith("privacy:") and "a warning in a proposal" not in line
+               for step in failed for line in step.lines)
+
+
+FINDING_DESTINATION = re.compile(r"\s*(?:fixed in\s+`?(?P<sha>[0-9a-f]{7,40})`?"
+                                 r"|(?:roadmap|parked)\s+`?[dis]-[0-9a-f]{6}-[0-9a-f]{3,6}`?"
+                                 r"|declined:\s*\S)", re.I)
+
+
+def findings_step(repo: Path, rev: str | None) -> CloseStep:
+    """The close's `findings`: fails on a row of a *Findings* table whose destination is none of the three forms."""
+    paths = [carrier_log(repo)]
+    if rev:
+        try:
+            paths += [repo / p for p in sorted(_changed_in(repo, rev)) if p.endswith(".md") and not p.startswith(".agents/")]
+        except subprocess.CalledProcessError:
+            pass
+    problems, rows = [], 0
+    for path in dict.fromkeys(p for p in paths if p.is_file()):
+        lines = path.read_text(encoding="utf-8", errors="replace").split("\n")
+        prose, table = _prose(lines), None
+        for n, line in enumerate(lines, 1):
+            if not prose[n - 1] or not line.lstrip().startswith("|"):
+                table = None
+                continue
+            cells = [c.lower() for c in split_row(line)]
+            if table is None:
+                table = (cells.index("finding"), cells.index("destination")) if {"finding", "destination"} <= set(cells) else ()
+                continue
+            if not table or set(line.strip()) <= set("|-: "):
+                continue
+            row = split_row(line)
+            what = row[table[0]] if len(row) > table[0] else ""
+            where = row[table[1]] if len(row) > table[1] else ""
+            rows += 1
+            m = FINDING_DESTINATION.match(where)
+            label = f"{path.relative_to(repo) if path.is_relative_to(repo) else path}:{n}"
+            if not m:
+                problems.append(f"{label}: {what!r} has no destination (fixed in <commit>, roadmap <i-id>, declined: <reason>)")
+            elif m.group("sha"):
+                try:
+                    git(repo, "rev-parse", "--verify", "--quiet", m.group("sha") + "^{commit}")
+                except subprocess.CalledProcessError:
+                    problems.append(f"{label}: {what!r} is fixed in {m.group('sha')}, which names no commit here")
+    if problems:
+        return CloseStep("findings", True, tuple(problems))
+    return CloseStep("findings", False, (f"{rows} findings, each with its destination" if rows else "no findings table read",))
 
 
 def close_report(repo: Path, base: str | None = None) -> list[CloseStep]:
@@ -6274,6 +8068,7 @@ def close_report(repo: Path, base: str | None = None) -> list[CloseStep]:
     logs = [p for p in (repo / "docs/decisions.md", repo / "meta/decisions.md") if p.is_file()]
     d_errors, d_warnings, _ = decision_check(logs) if logs else ([], [], {})
     steps.append(CloseStep("decisions", bool(d_errors), tuple(d_errors + d_warnings) or ("no proposed or unconfirmed row",)))
+    steps.append(findings_step(repo, rev))
     if (repo / DOCS_MAP).is_file() and rev:
         fails, warns = docs_drift_range(repo, rev)
         steps.append(CloseStep("docs-drift", bool(fails), tuple(f"{d.doc}: not changed, while {', '.join(d.changed[:3])} did"
@@ -6289,6 +8084,15 @@ def close_report(repo: Path, base: str | None = None) -> list[CloseStep]:
     session = os.environ.get("CLAUDE_CODE_SESSION_ID") or None
     steps.append(CloseStep("handed to the owner", False,
                            (handoff_line(handoffs(repo, session=session)) if session else "no session named by the host",)))
+    if session:
+        asked = questions_asked(transcript_dirs(repo), session)
+        steps.append(CloseStep("questions", False, (
+            f"{asked['questions']} questions in {asked['calls']} messages to the owner, {asked['refused']} refused by the "
+            "question rules; a measure, never a target: each one a reversible decision could have spared goes in the "
+            "entry's *What went wrong*" if asked["calls"] else "none asked",)))
+    if rev:
+        steps.append(CloseStep("notes disagreed with", False, tuple(note_disagreements(repo, rev)) or ("none",)))
+    steps.append(CloseStep("the forge", False, (main_protection(repo),)))
     steps.append(guard_failures_step(repo))
     steps.append(lanes_step(repo, base, lanes_plan(repo)))
     if rev:
@@ -7030,6 +8834,18 @@ def delegates(repo: Path, home: Path | None = None, session: str | None = None) 
             "scope": "this session" if session else "every session"}
 
 
+def delegate_ceiling(repo: Path) -> int:
+    """The ceiling `carrier.toml [delegates] at_once` declares, or 0 when none is declared or it does not read."""
+    try:
+        carrier = read_carrier(repo / ".agents") or {}
+    except RefusedError:
+        return 0
+    raw = _as_dict(carrier.get("delegates")).get("at_once")
+    if isinstance(raw, int) and not isinstance(raw, bool):
+        return raw
+    return int(raw) if isinstance(raw, str) and raw.strip().isdigit() else 0
+
+
 def delegate_problems(repo: Path, home: Path | None = None, session: str | None = None) -> list[str]:
     """The sessions' delegates against the ceiling this repository declares, in `carrier.toml`:
 
@@ -7039,12 +8855,7 @@ def delegate_problems(repo: Path, home: Path | None = None, session: str | None 
     No ceiling declared is no problem reported: this check holds a repository to its own number, and
     never to one the tool invented.
     """
-    try:
-        carrier = read_carrier(repo / ".agents") or {}
-    except RefusedError:
-        return []
-    raw = (carrier.get("delegates") or {}).get("at_once")
-    ceiling = int(raw) if isinstance(raw, str) and raw.strip().isdigit() else 0
+    ceiling = delegate_ceiling(repo)
     if ceiling < 1:
         return []
     report = delegates(repo, home, session)
@@ -7559,6 +9370,11 @@ def _order(n):
     return "fewer than ten" if n < 10 else "tens" if n < 100 else "hundreds" if n < 1000 else "thousands"
 
 
+def _order_of(n, noun):
+    """An order of magnitude before a noun: "fewer than ten cuts", "hundreds of cuts"."""
+    return f"{_order(n)} {noun}" if n < 10 else f"{_order(n)} of {noun}"
+
+
 def _measure_costs(records):
     time = [r["act_s"] / 60 / r["est_min"] for r in records if r.get("est_min")]
     tokens = [r["act_ktok"] / r["est_ktok"] for r in records if r.get("est_ktok")]
@@ -7720,7 +9536,7 @@ def _about(value: float) -> str:
     if value < 1 / 12:
         rounded = int(float(f"{1 / value:.1g}"))
         return "about " + (_ABOUT_WORDS.get(rounded) or f"one in {rounded}")
-    top, bottom = min(((max(round(value * q), 1), q) for q in range(2, 13)),
+    top, bottom = min(((min(max(round(value * q), 1), q - 1), q) for q in range(2, 13)),
                       key=lambda pair: abs(value - pair[0] / pair[1]) + pair[1] / 100)
     if top == 1:
         return "about " + _ABOUT_WORDS[bottom]
@@ -7773,12 +9589,196 @@ def _measure_consult_rate(rows):
     return general, raw
 
 
+
+CONTEXT_EVENTS = {"SessionStart": "session-start", "UserPromptSubmit": "prompt", "PostToolUse": "after-edit",
+                  "Stop": "stop", "PreToolUse": "pre-tool"}
+CONTEXT_PARTS = ("session-start", "prompt", "after-edit", "stop", "pre-tool", "other")
+CONTEXT_RULE_FILES = frozenset({"CLAUDE.md", "AGENTS.md", "CLAUDE.local.md"})
+CONTEXT_CHARS_PER_TOKEN = 2.9
+USAGE_CONTEXT = "every carrier's session transcripts on this machine, the home's included"
+CONTEXT_CAVEATS = (
+    "a hook is attributed by its event, so another plugin's hook on the same event counts with the bundle's",
+    "a turn is a prompt a person typed; a delegate's notification or a queued prompt is not one",
+    f"the first turn's share takes its tokens at {CONTEXT_CHARS_PER_TOKEN} characters each, measured for the "
+    "bundle's text; the system prompt and the tools' definitions are in that context and in no row here",
+    "the silent rate counts only sessions where the prompt hook spoke at least once, and assumes it is the only "
+    "hook on that event; the hook also runs on a delegate's notification, whose rows count in its characters per "
+    "turn and answer no typed prompt",
+    "the compaction figure counts a record id, path or failure the summary paraphrased as lost",
+    "the relearning rate counts the verdicts `another occurrence of` only; a proposal merged under another verdict "
+    "is not counted, and it reads this repository's received ledger, which only the home keeps",
+)
+
+
+def _context_injected(attachment: dict) -> int:
+    """Characters one hook record put into the context: its output, its added context, or the block it sent."""
+    kind, content = attachment.get("type"), attachment.get("content")
+    if kind == "hook_success":
+        return len(content) if isinstance(content, str) else 0
+    if kind == "hook_additional_context":
+        if isinstance(content, str):
+            return len(content)
+        return sum(len(part) for part in content if isinstance(part, str)) if isinstance(content, list) else 0
+    if kind == "hook_blocking_error":
+        error = attachment.get("blockingError")
+        text = error.get("blockingError") if isinstance(error, dict) else error
+        return len(text) if isinstance(text, str) else 0
+    return 0
+
+
+def _is_typed_prompt(record: dict) -> bool:
+    """A prompt a person typed: a user record that is not a tool's result, the host's note or a summary."""
+    if record.get("type") != "user" or record.get("isMeta") or record.get("isCompactSummary") \
+            or record.get("isSidechain") or "toolUseResult" in record:
+        return False
+    message = record.get("message")
+    content = message.get("content") if isinstance(message, dict) else None
+    if isinstance(content, list):
+        if any(isinstance(part, dict) and part.get("type") == "tool_result" for part in content):
+            return False
+        content = " ".join(part.get("text", "") for part in content
+                           if isinstance(part, dict) and isinstance(part.get("text"), str))
+    return isinstance(content, str) and bool(content.strip()) and not content.lstrip().startswith(TRANSCRIPT_NOISE)
+
+
+def session_context(path: Path) -> dict | None:
+    """One session's counts, or None when no prompt was typed in it. Numbers only leave this function."""
+    row: dict = {part: 0 for part in CONTEXT_PARTS}
+    row.update(turns=0, silent=0, prompt_spoke=False, skills=None, rules=None, first_tokens=None, first_hooks=0)
+    typed: list[str | None] = []
+    answered: set[int] = set()
+    for record in _probe_records(path):
+        if record.get("isSidechain"):
+            continue
+        if _is_typed_prompt(record):
+            row["turns"] += 1
+            typed.append(record.get("uuid"))
+            continue
+        attachment = record.get("attachment")
+        if isinstance(attachment, dict):
+            kind = str(attachment.get("type") or "")
+            if kind == "skill_listing" and row["skills"] is None and isinstance(attachment.get("content"), str):
+                row["skills"] = len(attachment["content"])
+            elif kind == "instructions" and row["rules"] is None and isinstance(attachment.get("files"), list):
+                row["rules"] = sum(len(f["content"]) for f in attachment["files"] if isinstance(f, dict)
+                                   and isinstance(f.get("content"), str)
+                                   and str(f.get("path", "")).replace("\\", "/").rsplit("/", 1)[-1] in CONTEXT_RULE_FILES)
+            elif kind.startswith("hook_"):
+                size = _context_injected(attachment)
+                part = CONTEXT_EVENTS.get(str(attachment.get("hookEvent")), "other")
+                row[part] += size
+                if row["first_tokens"] is None:
+                    row["first_hooks"] += size
+                if part == "prompt" and size:
+                    row["prompt_spoke"] = True
+                    parent = record.get("parentUuid")
+                    if parent is None and typed:
+                        answered.add(len(typed) - 1)
+                    elif parent is not None and parent in typed:
+                        answered.add(typed.index(parent))
+        if record.get("type") == "assistant" and row["first_tokens"] is None:
+            message = record.get("message")
+            usage = message.get("usage") if isinstance(message, dict) else None
+            if isinstance(usage, dict):
+                tokens = sum(int(usage.get(k) or 0) for k in
+                             ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"))
+                row["first_tokens"] = tokens or None
+    row["silent"] = len(typed) - len(answered)
+    if not row["turns"]:
+        return None
+    row["skills"], row["rules"] = row["skills"] or 0, row["rules"] or 0
+    return row
+
+
+def machine_transcripts(manifest: Path | None = None) -> tuple[list[Path], int]:
+    """(every transcript of every carrier this machine lists, the home's included; how many carriers had one)."""
+    path = manifest or (_config_dir() / "carriers.toml")
+    files: list[Path] = []
+    carriers = 0
+    for name in manifest_carriers(path) if path.is_file() else []:
+        repo = Path(name).expanduser()
+        if not repo.is_dir():
+            continue
+        found = [f for folder in transcript_dirs(repo) for f in sorted(folder.glob("*.jsonl")) if f not in files]
+        files += found
+        carriers += bool(found)
+    return files, carriers
+
+
+def received_relearning(repo: Path) -> tuple[int, int] | None:
+    """(proposals recorded as another occurrence of a note already held, proposals with a verdict), or None
+    without the home's received ledger."""
+    ledger = repo / "meta/tracking/received.md"
+    if not ledger.is_file():
+        return None
+    verdicts = [cells[3].strip() for line in ledger.read_text(encoding="utf-8").splitlines()
+                if line.startswith("| `p-") and len(cells := line.split("|")) >= 5]
+    verdicts = [v for v in verdicts if v and v not in ("—", "-")]
+    return sum(1 for v in verdicts if v.startswith("another occurrence of")), len(verdicts)
+
+
+def _share_of(value: float, noun: str) -> str:
+    """A ratio before its noun: "about a third of the turns", "nearly all of the turns"."""
+    return f"{_about(value).removesuffix(' of it')} of {noun}"
+
+
+def _chars(value: float) -> str:
+    return f"about {_sig1(value)} characters" if value else "none"
+
+
+def _measure_context(rows, files, repo):
+    """The inventory's generalised sentence, its raw figures, and its caveats."""
+    if not rows:
+        return None
+    if len(rows) < MEASURE_MIN:
+        return "too few"
+    med = {part: statistics.median(row[part] / row["turns"] for row in rows) for part in CONTEXT_PARTS}
+    skills, rules = statistics.median(r["skills"] for r in rows), statistics.median(r["rules"] for r in rows)
+    firsts = [(r["skills"] + r["rules"] + r["first_hooks"]) / (r["first_tokens"] * CONTEXT_CHARS_PER_TOKEN)
+              for r in rows if r["first_tokens"]]
+    spoke = [r for r in rows if r["prompt_spoke"]]
+    silent, asked = sum(r["silent"] for r in spoke), sum(r["turns"] for r in spoke)
+    cuts = compaction_probe(files)
+    kept = {kind: (sum(c[f"{kind}_kept"] for c in cuts), sum(c[f"{kind}_named"] for c in cuts))
+            for kind in ("ids", "paths", "failures")}
+    relearn = received_relearning(repo)
+    hooks = ", ".join(f"{part} {_chars(med[part])}" for part in CONTEXT_PARTS if med[part])
+    general = [f"per turn, in the median session, the hooks inject {hooks or 'nothing'}",
+               f"once per session the skills listing is {_chars(skills)} and the rule files {_chars(rules)}"]
+    if firsts:
+        general.append("with the session start's hooks they are "
+                       + _share_of(statistics.median(firsts), "the first turn's context"))
+    general.append(f"the prompt hook stays silent on {_share_of(silent / asked, 'the turns')}" if asked else
+                   "the prompt hook never spoke in these sessions")
+    if cuts:
+        general.append(f"over {_order_of(len(cuts), 'compactions')} the summary kept " + ", ".join(
+            _share_of(k / n, f"the {label}") for (k, n), label in
+            zip(kept.values(), ("record ids", "paths", "exact failure texts")) if n))
+    if relearn and relearn[1]:
+        general.append(f"{_share_of(relearn[0] / relearn[1], 'the proposals received')} were another occurrence of a "
+                       f"note already held, over {_order_of(relearn[1], 'proposals')}")
+
+    def pct(k, n):
+        return f"{100 * k / n:.1f}%" if n else "n/a"
+    raw = ["characters per turn, median: " + ", ".join(f"{part} {med[part]:.1f}" for part in CONTEXT_PARTS),
+           f"once per session, median: skills listing {skills:.0f}, rule files {rules:.0f}",
+           f"first turn {_pct(firsts)} (n={len(firsts)} sessions with a token count)",
+           f"prompt hook silent on {silent} of {asked} turns, in {len(spoke)} sessions where it spoke",
+           f"compaction: {len(cuts)} cuts; kept record ids {pct(*kept['ids'])}, paths {pct(*kept['paths'])}, "
+           f"exact failure text {pct(*kept['failures'])}",
+           (f"relearning: {relearn[0]} of {relearn[1]} received proposals were another occurrence of a note"
+            if relearn else "relearning: no received ledger in this repository (only the home keeps one)")]
+    return "; ".join(general), "; ".join(raw), [f"caveat: {c}" for c in CONTEXT_CAVEATS]
+
+
 USAGE_QUESTIONS = {
     "agent-cost-ratio": ("agent_costs", "how far delegated work's actual time and tokens run from their estimate", _measure_costs),
     "frictions-per-session": ("frictions", "how often each friction happens in a session", _measure_frictions),
     "ablation-effect": ("ablation", "whether stored preferences change how often an instruction is repeated", _measure_ablation),
     "bundle-share": (USAGE_TRANSCRIPTS, "what share of what a real session reads is the bundle's", _measure_bundle_share),
     "consult-rate": (USAGE_TRANSCRIPTS, "how often a real session consults the knowledge base", _measure_consult_rate),
+    "context": (USAGE_CONTEXT, "what each hook, the rule files and the skills listing add to a session's context, per turn",
+                _measure_context),
 }
 MEASURE_ID = re.compile(r"^u-[0-9a-f]{6}$")
 MEASURE_MIN = 10
@@ -7851,6 +9851,14 @@ def usage_measure(repo, rest, today, raw_too=False, record=None, approve=False):
         if not usage_effective(usage_consent()).get(category):
             return [f"nothing to measure: {category} is not recorded on this machine (`usage set`)"]
         found, what_few = answer(usage_records(repo, category, today)), f"{category} records"
+    elif category == USAGE_CONTEXT:
+        files, carriers = machine_transcripts()
+        sessions = [row for row in (session_context(f) for f in files) if row]
+        if not sessions:
+            return ["nothing to measure: no session transcript of a carrier this machine lists holds a typed prompt"]
+        found, what_few = answer(sessions, files, repo), "sessions"
+        read = (f"read: {len(sessions)} sessions with a prompt, in {carriers} carrier{'s' * (carriers != 1)}, "
+                "this machine's alone and never combined with another machine's")
     else:
         sessions, carriers = usage_sessions()
         if not sessions:
@@ -7864,7 +9872,7 @@ def usage_measure(repo, rest, today, raw_too=False, record=None, approve=False):
     if found == "too few":
         return [f"nothing to measure: too few {what_few} (fewer than {MEASURE_MIN}) to generalise without "
                 "showing the raw figure"]
-    generalised, raw = found
+    generalised, raw, *caveats = found
     if approve and not Path(record).is_file():
         raise RefusedError(f"{record}: no such file; a measurement enters a record that exists already")
     taken = {r["id"] for r in rows}
@@ -7877,6 +9885,7 @@ def usage_measure(repo, rest, today, raw_too=False, record=None, approve=False):
         lines.append(read)
     if raw_too or category in USAGE_CATEGORIES:
         lines.append(f"raw, for you only, never into a record: {raw}")
+    lines += caveats[0] if caveats else []
     if record is None:
         lines.append(f"ask the owner, naming the one record: `usage measure {ident} into RECORD`, or "
                      f"`usage measure {ident} withhold RECORD`")
@@ -7918,6 +9927,114 @@ def usage_command(repo, action, rest, as_json=None, memory=None, today=None, raw
         return ops[action]()
     except (IndexError, json.JSONDecodeError) as error:
         raise RefusedError(f"usage {action}: arguments as `--help` shows ({error})") from error
+
+
+
+SCHEDULE_LABEL = "local.agent-guides.update"
+SCHEDULE_MARKETPLACE = "agent-guides"
+SCHEDULE_HOUR, SCHEDULE_MINUTE = 10, 17
+SCHEDULE_PATH = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+
+
+def _schedule_plist() -> Path:
+    return Path.home() / "Library/LaunchAgents" / f"{SCHEDULE_LABEL}.plist"
+
+
+def _schedule_log() -> Path:
+    return _config_dir() / "update.log"
+
+
+def _schedule_plugins() -> list[str]:
+    """The installed plugins of the bundle's marketplace, the core first; the core alone when none is listed."""
+    registry = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude") / "plugins/installed_plugins.json"
+    try:
+        names = list(json.loads(registry.read_text(encoding="utf-8")).get("plugins", {}))
+    except (OSError, ValueError, AttributeError):
+        names = []
+    ours = sorted(n for n in names if isinstance(n, str) and n.endswith("@" + SCHEDULE_MARKETPLACE) and n.startswith("ag-"))
+    return [PLUGIN_ID, *[n for n in ours if n != PLUGIN_ID]]
+
+
+def _schedule_script(claude: str) -> str:
+    """The job's one shell line: a dated start, the updates, and a dated exit status, all into the log."""
+    q, log = shlex.quote(claude), shlex.quote(str(_schedule_log()))
+    steps = " && ".join([f"{q} plugin marketplace update {SCHEDULE_MARKETPLACE}",
+                         *[f"{q} plugin update {shlex.quote(name)}" for name in _schedule_plugins()]])
+    stamp = "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+    return f'{{ echo "{stamp} update"; {steps}; rc=$?; echo "{stamp} exit $rc"; }} >> {log} 2>&1'
+
+
+def _schedule_cron(run) -> list[str]:
+    code, text = run(["crontab", "-l"])
+    return text.splitlines() if code == 0 else []
+
+
+def _schedule_run(argv, input=None):
+    done = subprocess.run(argv, input=input, capture_output=True, text=True)
+    return done.returncode, done.stdout
+
+
+def schedule(action: str, system: str | None = None, run=None, which=None, uid: int | None = None) -> list[str]:
+    """`install`, `remove` or `status` of the daily update; `run` and `which` are injected by the tests."""
+    system = system or platform.system()
+    run = run or _schedule_run
+    which = which or shutil.which
+    mac = system == "Darwin"
+    log = _schedule_log()
+    if action == "status":
+        if mac:
+            installed = _schedule_plist().is_file()
+        else:
+            installed = any(SCHEDULE_LABEL in line for line in _schedule_cron(run))
+        where = str(_schedule_plist()) if mac else "the crontab"
+        lines = [f"schedule: {'installed' if installed else 'not installed'} ({where})"]
+        last = [line for line in log.read_text(encoding="utf-8", errors="replace").splitlines() if line.strip()] \
+            if log.is_file() else []
+        lines.append(f"last log line: {last[-1]}" if last else f"no log yet at {log}")
+        return lines
+    uid = os.getuid() if uid is None and hasattr(os, "getuid") else uid
+    if action == "install":
+        claude = which("claude")
+        if not claude:
+            raise RefusedError("schedule --install: no `claude` command on PATH; install the host first")
+        script = _schedule_script(claude)
+        log.parent.mkdir(parents=True, exist_ok=True)
+        if mac:
+            path = _schedule_plist()
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(plistlib.dumps({
+                "Label": SCHEDULE_LABEL, "ProgramArguments": ["/bin/sh", "-c", script],
+                "StartCalendarInterval": {"Hour": SCHEDULE_HOUR, "Minute": SCHEDULE_MINUTE},
+                "EnvironmentVariables": {"PATH": f"{Path(claude).parent}:{SCHEDULE_PATH}"},
+                "RunAtLoad": False}))
+            run(["launchctl", "bootout", f"gui/{uid}/{SCHEDULE_LABEL}"])
+            code, _ = run(["launchctl", "bootstrap", f"gui/{uid}", str(path)])
+            said = "loaded" if code == 0 else f"written, but `launchctl bootstrap` exited {code}"
+            return [f"schedule: installed {path}, {said}; daily at {SCHEDULE_HOUR:02}:{SCHEDULE_MINUTE:02}, "
+                    f"log {log}", f"updates: {', '.join(_schedule_plugins())}"]
+        kept = [line for line in _schedule_cron(run) if SCHEDULE_LABEL not in line]
+        line = (f"{SCHEDULE_MINUTE} {SCHEDULE_HOUR} * * * PATH={Path(claude).parent}:{SCHEDULE_PATH} "
+                f"/bin/sh -c {shlex.quote(script)} # {SCHEDULE_LABEL}").replace("%", "\\%")
+        code, _ = run(["crontab", "-"], input="\n".join([*kept, line]) + "\n")
+        if code:
+            raise RefusedError(f"schedule --install: `crontab -` exited {code}")
+        return [f"schedule: installed in the crontab, daily at {SCHEDULE_HOUR:02}:{SCHEDULE_MINUTE:02}, log {log}",
+                f"updates: {', '.join(_schedule_plugins())}"]
+    if action == "remove":
+        if mac:
+            path = _schedule_plist()
+            run(["launchctl", "bootout", f"gui/{uid}/{SCHEDULE_LABEL}"])
+            if path.is_file():
+                path.unlink()
+                return [f"schedule: removed {path}; the log {log} is kept"]
+            return ["schedule: not installed; nothing removed"]
+        lines = _schedule_cron(run)
+        kept = [line for line in lines if SCHEDULE_LABEL not in line]
+        if len(kept) == len(lines):
+            return ["schedule: not installed; nothing removed"]
+        run(["crontab", "-"], input="\n".join(kept) + "\n" if kept else "")
+        return [f"schedule: removed from the crontab; the log {log} is kept"]
+    raise RefusedError("schedule: one of --install, --remove, --status")
 
 
 
@@ -8573,6 +10690,12 @@ def _parser() -> argparse.ArgumentParser:
     action.add_argument("--prune", action="store_true", help="remove the proposals the release lists as received")
     action.add_argument("--pack", metavar="FILE", help="write them into one tar file, for a home that cannot open this repository")
     action.add_argument("--from-outbox", action="store_true", help="convert the outbox of 0.0.22 and 0.0.23 into proposals, then remove it")
+    p = sub.add_parser("prune", help="this repository's records that rules say may leave, listed; nothing is deleted")
+    p.add_argument("--repo", default=str(OWN_REPO))
+    p = sub.add_parser("activate", help="bring the release this repository received into use: what needs no judgement, "
+                                        "run; what is left, printed; --done records it")
+    p.add_argument("--repo", default=str(OWN_REPO))
+    p.add_argument("--done", action="store_true", help="record `activated` in the carrier file, once the bundle verifies")
     p = sub.add_parser("install-skills", help="the bundle's skills merged with each LOCAL.md into the assistant's skill folder; --check")
     p.add_argument("names", nargs="*", metavar="NAME", help="the skills to install (default: every one the bundle ships)")
     p.add_argument("--repo", default=str(OWN_REPO))
@@ -8622,13 +10745,22 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("key", nargs="?", choices=sorted([*PREF_KEYS, *SWITCH_KEYS]))
     p.add_argument("value", nargs="?")
     p.add_argument("--repo", default=".")
+    p = sub.add_parser("secret", help="a secret used, never seen: keys, ask, rm, mv, run SOURCE... -- CMD",
+                       description=SECRET_USAGE)
+    p.add_argument("words", nargs=argparse.REMAINDER, help="read by `secret_main`, never by argparse")
     p = sub.add_parser("hook", help="an automatic trigger: reads the host's event as JSON on stdin, prints what the session should hear",
                        description="The processes that run themselves (d-5ed7e8-4cec8e): session-start states the "
                                    "situation, prompt offers the bundle's rows for the request, after-edit runs the "
-                                   "checks on the edited file, stop runs the close's checks once. Each informs, is "
-                                   "quiet with nothing to say, and prints at most HOOK_BUDGET characters. guard "
-                                   "(PreToolUse on Bash) refuses or asks before the acts meta/blocks.md names.")
+                                   "checks on the edited file (privacy only on what leaves a private carrier), stop "
+                                   "runs the close's checks once and warns, blocking only on a real leak. Each "
+                                   "informs, is quiet with nothing to say, and prints at most HOOK_BUDGET characters. "
+                                   "guard (PreToolUse on Bash) refuses or asks before the acts meta/blocks.md names. "
+                                   "delegate (PreToolUse on Agent|Task, SubagentStart, SubagentStop) refuses a launch "
+                                   "past carrier.toml [delegates] at_once, and passes whatever it cannot read. "
+                                   "redact (PostToolUse on Bash) replaces the values of the secret sources the "
+                                   "session used, and their encodings, in what a command printed (best effort).")
     p.add_argument("event", choices=sorted(HOOKS))
+    p.add_argument("--spare", action="store_true", help="run as the guard's spare copy: the repository's own tool could not start")
     p.add_argument("--repo", default=".", help="the repository (default: the working directory)")
     p = sub.add_parser("close", help="the close's deterministic checks in one command: verify, trailers, ids, decisions, docs-drift, memory, machines, "
                        "red-check (exit 1 on any)")
@@ -8707,12 +10839,23 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--done", action="store_true", help="remove this session's state (what `close` runs)")
     p.add_argument("--session", help="the session id (default: the harness's)")
     p.add_argument("--repo", default=".")
+    p = sub.add_parser("schedule", help="the daily plugin update on this machine: launchd on macOS, cron elsewhere; "
+                       "writes in no repository")
+    which = p.add_mutually_exclusive_group(required=True)
+    which.add_argument("--install", dest="schedule_action", action="store_const", const="install",
+                       help="write and load the job (again replaces it)")
+    which.add_argument("--remove", dest="schedule_action", action="store_const", const="remove",
+                       help="unload and delete the job; the log is kept")
+    which.add_argument("--status", dest="schedule_action", action="store_const", const="status",
+                       help="whether it is installed, and the log's last line")
     p = sub.add_parser("compaction", help="what each compaction's summary still named, as counts; reads local "
                        "transcripts and prints no text from them")
     p.add_argument("dirs", nargs="*", metavar="PROJECT_DIR",
                    help="transcript folders (default: REPO's in ~/.claude/projects, and its worktrees')")
     p.add_argument("--window", type=int, default=COMPACT_WINDOW, metavar="N",
                    help=f"records each side of a cut that count as in flight (default {COMPACT_WINDOW})")
+    p.add_argument("--all-projects", action="store_true",
+                   help="every carrier's transcripts this machine lists (the home's included), instead of REPO's")
     p.add_argument("--repo", default=str(OWN_REPO))
     p = sub.add_parser("memory-diff", help="each local assistant memory, and whether the repository holds what it names")
     p.add_argument("--repo", default=str(OWN_REPO))
@@ -8989,7 +11132,10 @@ def _privacy_with_baseline(result: PrivacyReport, held: list, repo: Path, path: 
 
 
 def main(argv: list[str] | None = None) -> int:
-    args = _parser().parse_args(_trailers_argv(list(sys.argv[1:] if argv is None else argv)))
+    given = list(sys.argv[1:] if argv is None else argv)
+    if given[:1] == ["secret"] and given[1:2] not in (["-h"], ["--help"]):
+        return secret_main(given[1:])
+    args = _parser().parse_args(_trailers_argv(given))
     try:
         return _run(args)
     except REFUSALS as refusal:
@@ -9022,7 +11168,9 @@ def _run(args: argparse.Namespace) -> int:
         problems = verify_problems(tree, privacy, release=args.release)
         for note in privacy.notes() if privacy else []:
             print(note)
-        for warning in [] if args.release else user_deny_warnings(tree.resolve().parent):
+        home = tree.resolve().parent
+        for warning in [] if args.release else (user_deny_warnings(home) + hook_wiring_warnings(home)
+                                                + stale_rule_warnings(home)):
             print("  ! " + warning)
         for problem in problems:
             print("  x " + problem)
@@ -9036,7 +11184,9 @@ def _run(args: argparse.Namespace) -> int:
             print(line)
         found = check_local_all(repos)
         for repo in repos:
-            for warning in user_deny_warnings(repo) + attribution_warnings(repo) + settings_warnings(repo):
+            for warning in (user_deny_warnings(repo) + attribution_warnings(repo) + settings_warnings(repo)
+                            + hook_wiring_warnings(repo) + stale_rule_warnings(repo) + red_check_warnings(repo)
+                            + plugin_ref_warnings(repo)):
                 print(f"  ! {repo.name}: {warning}")
         for name, problems in found:
             for problem in problems:
@@ -9260,6 +11410,17 @@ def _run(args: argparse.Namespace) -> int:
             print(f"  . written by hand, left alone: {rel}")
         print(f"surfaces ({', '.join(kinds)}): " + (f"{len(problems)} problems" if problems else "current"))
         return 1 if problems else 0
+    if args.command == "prune":
+        found = carrier_prune(Path(args.repo))
+        for c in found:
+            print(f"  {c.rule}: {c.item} — {c.why} ({c.path})")
+        print(f"prune: {len(found)} candidates; judge each, delete what is not needed, and say so in the session's entry")
+        return 0
+    if args.command == "activate":
+        lines, code = activate(Path(args.repo), done=args.done)
+        for line in lines:
+            print(line)
+        return code
     if args.command == "install-skills":
         repo, tree = Path(args.repo), Path(args.bundle)
         if args.check:
@@ -9344,10 +11505,17 @@ def _run(args: argparse.Namespace) -> int:
             event = json.loads(sys.stdin.read() or "{}")
         except ValueError:
             event = {}
+        if not args.spare and repo_wires_hook(Path(args.repo), args.event):
+            return 0
+        if args.event == "guard" and not args.spare:
+            refresh_guard_spare()
         try:
             text = HOOKS[args.event](Path(args.repo), event if isinstance(event, dict) else {})
         except Exception as exc:
-            text = f"bundle.py hook {args.event} failed: {exc}" if args.event not in ("prompt", "guard") else ""
+            text = f"bundle.py hook {args.event} failed: {exc}" if args.event not in ("prompt", "guard", "redact", "delegate") else ""
+            if args.event == "redact":
+                text = _withheld(event.get("tool_response") if isinstance(event, dict) else None,
+                                 f"the redaction failed ({type(exc).__name__})")
             if args.event == "guard":
                 print(f"bundle.py hook guard failed: {exc}", file=sys.stderr)
                 text = json.dumps({"hookSpecificOutput": {
@@ -9534,9 +11702,15 @@ def _run(args: argparse.Namespace) -> int:
             print(line)
         print(f"now: {len(now_files(repo))} live-state files, this session's first")
         return 0
+    if args.command == "schedule":
+        print("\n".join(schedule(args.schedule_action)))
+        return 0
     if args.command == "compaction":
-        folders = [Path(d) for d in args.dirs] or transcript_dirs(Path(args.repo))
-        files = sorted(p for d in folders if d.is_dir() for p in d.glob("*.jsonl"))
+        if args.all_projects:
+            files = sorted(machine_transcripts()[0])
+        else:
+            folders = [Path(d) for d in args.dirs] or transcript_dirs(Path(args.repo))
+            files = sorted(p for d in folders if d.is_dir() for p in d.glob("*.jsonl"))
         if not files:
             print(f"no transcripts for this repository under {Path('~/.claude/projects')}: give PROJECT_DIR")
             return 0
