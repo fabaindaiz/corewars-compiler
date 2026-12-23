@@ -20,3 +20,6 @@ declined = [
   "a commit skill: the commit rule is a few lines in the root file",
   "an .ocamlformat file and a formatting step in the gate during adoption: formatting every module is a structural change of its own, planned separately",
 ]
+lineage = [
+  "0.0.46 r-5ed7e8 2026-12-23",
+]

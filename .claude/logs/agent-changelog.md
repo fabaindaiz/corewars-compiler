@@ -5,6 +5,32 @@ other; this file is how one warns the next. Write what went wrong and what was l
 what worked. Each entry's id comes from `python3 .agents/tools/bundle.py id s "<title>"`. The format
 reference is at the end of this file: insert new entries directly below this paragraph.
 
+## 2026-12-23 · s-7d2612-ecb570 — agent-guides 0.0.46 taken in: the release spliced and the proposals it received pruned
+
+**What.** <!-- What changed, concretely. -->
+
+**Areas.** <!-- Files or folders. -->
+
+**Why.** <!-- The reason, including the request that prompted it. -->
+
+**Architecture.** <!-- ✅ Complies · ⚠️ Deviation · REVIEW — and why. -->
+
+**What went wrong on the way.** <!-- What the first attempt got wrong, and what caught it. -->
+
+**What was left undone.** <!-- Debt created or walked past, named. -->
+
+**Deviation from the plan.** <!-- Where the result departs from what was approved. Omit if none. -->
+
+**Not verified.** <!-- What could not be checked here, and where the question waits. Omit if none. -->
+
+**Measured.** <!-- The number, if a claim was made. -->
+
+**Cards relied on, and the checks that ran.** <!-- from the method's entry format, which this log's lacks: Each card the change applied, and its check's result; `none` when the change touched nothing that consults them. -->
+
+**Review.** <!-- from the method's entry format, which this log's lacks: Who reviewed, isolated or not; the findings by severity, and what was deferred. `none` when no review ran. -->
+
+**Learned.** <!-- from the method's entry format, which this log's lacks: General: what holds with none of this repository's nouns, for the harvest. Local: each learning, and where it was routed. Ends with the closing review's line: `Captured: N learnings, M frictions (…). Nothing needs you.` -->
+
 ## 2026-10-05 · s-7d2612-61974e — Closing phases 7 and 8, the manual and the diagnostics
 
 **What.** The user asked to close the session with its findings, pending items and learnings, merge

@@ -21,14 +21,29 @@ header that marks it as a proposal and says where it comes from, as a patch name
 | `base`, `digest` | the release this repository held when it wrote it, and twelve hex of that release's `SHA256SUMS`: what the proposal was written against | the tool |
 | `kind` | `knowledge` (true about building the software), `method` (how the work is done) or `experiment` (a run against a note) | the harvest |
 | `target` | the slug it concerns: a new slug for a new learning, the note or candidate it extends, or the note an experiment tested | the harvest |
+| `topic` | optional (`propose --topic SLUG`): a slug for which part of the target it concerns, so several proposals to one method file are taken in as one candidate per topic (`target/topic`) instead of one per file. Written only when set; a proposal without it keeps the id and text it had before the field existed | the harvest |
 | `seen` | the date it was seen or run | the harvest (default: today) |
 | `action`, `lacks` | knowledge and method: `new`, `extends` or `overlaps`; and what admission still needs, `nothing`, or `refused: <reason>` | the harvest |
 | `verdict`, `where` | experiment: `confirms`, `moves the boundary` or `falsifies`; and the repository by its mechanism, never by name | the harvest |
 
 The body is the claim in one paragraph, **without a single project noun**, then `## Evidence` (for
 an experiment, `## Result`): the occurrence, generalised under principle 20
-(`../method/prompt-context.md`), and the literature consulted. What each field must carry to be
+(`../method/prompt-context.md`), and the literature consulted. A harvest's proposal ends its evidence with
+three paragraphs: **Why it was not applied** where it was learned, **Older rules that contradicted it** (the
+carrier's or the method's, or none), and **What the method could do** so carriers adopt it (`d-5ed7e8-066a00`,
+`../method/prompt-harvest.md` step 2). What each field must carry to be
 admitted is `../knowledge/README.md`, *What a candidate carries*.
+
+## A whole guide
+
+A guide this repository wrote for a task many repositories share (interface text, visual design, a
+manual, delegated implementers) travels as one proposal, never as the file: `--kind method --target <slug>
+--topic <slug>`, the slug naming the topic document it would become or extend (`method/topics/`), with
+`action` `new` or `extends`. The claim names the task and why an agent does it badly alone; the evidence
+holds the general rules, about a dozen at most, each one sentence and its reason, paraphrased with no
+project noun, and the guide's path in this repository. What the guide took from a third-party page is
+marked `ideas only: <the source>` and carries the idea, never its wording. A guide copied from another of
+the same owner's repositories is the same occurrence, so `lacks` says `a second occurrence`.
 
 ## How it travels, and how it leaves
 
@@ -48,3 +63,12 @@ carrier's id, and on an outbox from 0.0.22 or 0.0.23 (`tracking/`) that was neve
 becomes a proposal that reads whole: what a cell did not say is written as missing, and what did not fit
 its field is kept in the evidence. The conversion refuses, and removes nothing, when a table file holds
 text that is not a row of it; move that text into a row first.
+
+**A proposal carries its own title, and an older one does not.** Since 0.0.32 `propose` writes
+`# Proposal: <target>` as the body's first line, so the file satisfies the ordinary rule that a document
+has one top-level heading. Proposals written by an earlier release have no title and **cannot be given
+one**: the file's name is a hash of its content, so editing it breaks the check that verifies it. A
+repository whose structural audit asks every document for exactly one top-level heading therefore
+exempts `proposals/p-*.md` by path, once, until the older files are pruned. Two carriers met this as a
+red check in the middle of a close, each in the step meant to confirm the work was finished, before the
+rule was written here.

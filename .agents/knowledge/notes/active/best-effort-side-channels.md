@@ -6,6 +6,7 @@ claim: "A channel that reports on an operation must never be able to fail it."
 confidence: "reasoned"
 check: "make the side call raise in a test: the operation succeeds and the failure leaves a distinct log line"
 boundary: "When the side channel is the product · When the channel is the only record · When swallowing hides a systemic failure"
+cues: ["webhook", "notification", "send email", "analytics event", "cache invalidation", "try except", "swallow error", "log and continue", "metrics call", "callback", "slack alert", "fire and forget", "audit log call", "outbound call"]
 ---
 
 # Best-effort side channels
@@ -29,3 +30,5 @@ The missing direction: **the record must also survive the operation failing.** D
 ## What it costs
 
 A decision per outbound call instead of a default, and the discipline to keep it visible in review. Plus the monitoring the third boundary above demands, which is the part usually skipped — and skipping it converts a stability pattern into a way of not knowing.
+
+And the pattern has a cost of its own: **a call inside a log-and-continue block cannot be told, from outside, between working and never having worked.** The net that keeps the operation alive also hides the call's own defects from every test that asserts only that nothing raised. So each wrapped call gets a test that it does its work, with the net made visible under test (re-raised or recorded).
